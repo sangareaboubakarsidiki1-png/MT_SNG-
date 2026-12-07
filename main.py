@@ -50,6 +50,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 BRAIN_API_KEY = os.getenv("BRAIN_API_KEY", "")
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "")
+
 # Heures MT-SNG, heure d'Abidjan
 HEURES_COUPONS = ["07:00", "12:00", "18:00"]
 HEURE_APPRENTISSAGE = "22:00"
@@ -108,7 +109,6 @@ def envoyer_coupons(heure_label):
     try:
         from database import charger_memoire
         from mt_sng_cerveau import generer_coupons_et_images
-
         memoire = charger_memoire()
         coupons, images = generer_coupons_et_images(memoire=memoire)
         if not coupons:
@@ -120,6 +120,7 @@ def envoyer_coupons(heure_label):
                 "MT-SNG - Il se souvient, il n'oublie jamais"
             )
             return False
+
         # On envoie chaque coupon, image + texte, les 2
         for i, coupon in enumerate(coupons):
             domicile = coupon.get("domicile", "-")
@@ -163,7 +164,6 @@ def apprendre_22h():
     try:
         from mt_sng_apprentissage import apprendre_tous_les_resultats
         from database import get_stats
-
         resultat = apprendre_tous_les_resultats()
         stats = get_stats()
         texte = (
@@ -220,5 +220,21 @@ def main():
             traceback.print_exc()
             time.sleep(60)
 
+# ------------------------------------------------------
+# 6. LANCEMENT - FLASK + MAIN, LES 2 EN MEME TEMPS
+# Pour que Render passe en Live, pas en In progress
+# ------------------------------------------------------
+def lancer_flask():
+    """Lance flask_app pour Render, pour passer en Live."""
+    if flask_app is not None:
+        try:
+            port = int(os.getenv("PORT", "10000"))
+            flask_app.run(host="0.0.0.0", port=port)
+        except Exception as e:
+            log(f"Erreur flask : {e}")
+
 if __name__ == "__main__":
+    import threading
+    t = threading.Thread(target=lancer_flask, daemon=True)
+    t.start()
     main()
