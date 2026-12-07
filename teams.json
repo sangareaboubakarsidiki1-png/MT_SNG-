@@ -1,1 +1,107 @@
-
+{
+  "ligues_ciblees": [
+    "Ligue 1 Cote d'Ivoire",
+    "Ligue 2 France",
+    "Championship Angleterre",
+    "Eredivisie Pays-Bas"
+  ],
+  "equipes": [
+    {
+      "nom": "ASEC Mimosas",
+      "ligue": "Ligue 1 Cote d'Ivoire",
+      "pays": "Cote d'Ivoire",
+      "stade": "Stade Felix Houphouet-Boigny",
+      "entraineur": "Julien Chevalier",
+      "comportement": "Attaque fort en 2eme mi-temps, fait beaucoup de retournements V1/V2, solide a domicile"
+    },
+    {
+      "nom": "Africa Sports",
+      "ligue": "Ligue 1 Cote d'Ivoire",
+      "pays": "Cote d'Ivoire",
+      "stade": "Stade Robert Champroux",
+      "entraineur": "A determiner",
+      "comportement": "Commence souvent mal, remonte en 2eme mi-temps, profil V2/V1 et V1/2X"
+    },
+    {
+      "nom": "Stade d'Abidjan",
+      "ligue": "Ligue 1 Cote d'Ivoire",
+      "pays": "Cote d'Ivoire",
+      "stade": "Stade Robert Champroux",
+      "entraineur": "A determiner",
+      "comportement": "Solide a domicile, encaisse premier but puis remonte, profil V1/2X"
+    },
+    {
+      "nom": "Saint-Etienne",
+      "ligue": "Ligue 2 France",
+      "pays": "France",
+      "stade": "Stade Geoffroy-Guichard",
+      "entraineur": "A determiner",
+      "comportement": "Grosse pression du public, attaque fort en fin de match, profil V1/V2"
+    },
+    {
+      "nom": "Metz",
+      "ligue": "Ligue 2 France",
+      "pays": "France",
+      "stade": "Stade Saint-Symphorien",
+      "entraineur": "A determiner",
+      "comportement": "Equipe qui ne lache rien, remonte souvent, profil V2/V1 et V1/2X"
+    },
+    {
+      "nom": "Paris FC",
+      "ligue": "Ligue 2 France",
+      "pays": "France",
+      "stade": "Stade Charlety",
+      "entraineur": "A determiner",
+      "comportement": "Attention, 0 retournement souvent, a surveiller, profil a tester, ne pas lui faire confiance pour V1/V2"
+    },
+    {
+      "nom": "Leeds United",
+      "ligue": "Championship Angleterre",
+      "pays": "Angleterre",
+      "stade": "Elland Road",
+      "entraineur": "A determiner",
+      "comportement": "Attaque tres fort, beaucoup de buts en 2eme mi-temps, profil V1/V2"
+    },
+    {
+      "nom": "Southampton",
+      "ligue": "Championship Angleterre",
+      "pays": "Angleterre",
+      "stade": "St Mary's Stadium",
+      "entraineur": "A determiner",
+      "comportement": "Matchs fous, encaisse puis remonte, profil V1/2X et V2/V1"
+    },
+    {
+      "nom": "Norwich City",
+      "ligue": "Championship Angleterre",
+      "pays": "Angleterre",
+      "stade": "Carrow Road",
+      "entraineur": "A determiner",
+      "comportement": "Fait beaucoup de retournements a domicile, profil V1/V2"
+    },
+    {
+      "nom": "Ajax Amsterdam",
+      "ligue": "Eredivisie Pays-Bas",
+      "pays": "Pays-Bas",
+      "stade": "Johan Cruyff Arena",
+      "entraineur": "A determiner",
+      "comportement": "Possession forte, remonte souvent apres un but encaisse, profil V1/V2"
+    },
+    {
+      "nom": "PSV Eindhoven",
+      "ligue": "Eredivisie Pays-Bas",
+      "pays": "Pays-Bas",
+      "stade": "Philips Stadion",
+      "entraineur": "A determiner",
+      "comportement": "Attaque tres fort, beaucoup de buts, profil V1/V2 et V1/2X"
+    },
+    {
+      "nom": "Feyenoord",
+      "ligue": "Eredivisie Pays-Bas",
+      "pays": "Pays-Bas",
+      "stade": "De Kuip",
+      "entraineur": "A determiner",
+      "comportement": "Solide, ne lache rien, remonte en 2eme mi-temps, profil V2/V1"
+    }
+  ],
+  "regle_auto": "Le bot peut ajouter une equipe tout seul si elle fait 3 retournements sur 3 matchs, et il peut en enlever une si elle fait 0 retournement sur 10 matchs. Il ecrit dans database.py."
+    }
