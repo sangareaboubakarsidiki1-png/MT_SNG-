@@ -1,1 +1,5 @@
-
+requests
+pillow
+flask
+gunicorn
+python-telegram-bot
