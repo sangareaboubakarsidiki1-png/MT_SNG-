@@ -1,1 +1,16 @@
-
+{
+  "equipes_suivies": {},
+  "predictions": [],
+  "resultats": [],
+  "erreurs": [
+    "Konate = Liverpool, jamais Real",
+    "Gouiri = Nice, jamais Marseille",
+    "Paris FC = 0 retournement, on ne lui fait pas confiance"
+  ],
+  "corrections": [],
+  "stats": {
+    "total": 0,
+    "vrai": 0,
+    "faux": 0
+  }
+}
