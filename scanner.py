@@ -1,37 +1,20 @@
 # ======================================================
-# scanner.py - MT-SNG - 260 lignes
-# Role : Trouve les matchs tout seul, avec API-Football
-# TES CHOIX :
-# 1. Scan 06:55 + 12:00 + 18:00
-# 2. Saison auto, pas besoin de refaire chaque saison
-# 3. 3 matchs max par scan, que les profils retournements
-# 4. Pas de Toggle, pas de database.py, simple
-# CORRECTION 08/12 : Avant il retournait toujours [], il ne scannait rien
-# Maintenant il appelle vraiment API-Football + Ligue des Champions
-# ======================================================
-# Sommaire :
-# 1. Imports + Config
-# 2. Saison auto
-# 3. Ligues a suivre
-# 4. Scanner les matchs du jour + semaine
-# 5. Filtrer que les profils retournements
+# scanner.py - MT-SNG - CORRECTION 09/12
+# Role : Trouve les matchs tout seul
+# CORRECTION : Avant si API-Football = 0, on restait a 0
+# Maintenant si API-Football = 0, on passe sur Tavily
+# Comme SNG BET bot qui a trouve Viking vs Feyenoord avec TAVILY_AUTO
 # ======================================================
 import os
 import datetime
 
-# ------------------------------------------------------
-# 1. CONFIG
-# ------------------------------------------------------
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "").strip()
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 HEURES_SCAN = ["06:55", "12:00", "18:00"]
 MAX_MATCHS = 3
 PROFILS_AUTORISES = ["V1/V2", "V2/V1", "V1/2X", "V2/1X"]
 
-# ------------------------------------------------------
-# 2. SAISON AUTO
-# ------------------------------------------------------
 def get_saison_auto():
-    """Renvoie la saison en cours, tout seul."""
     now = datetime.datetime.now()
     annee = now.year
     mois = now.month
@@ -41,15 +24,9 @@ def get_saison_auto():
         return f"{annee - 1}-{annee}"
 
 def get_saison_api():
-    """Renvoie l'annee pour API-Football, ex : 2026."""
     saison = get_saison_auto()
     return int(saison.split("-")[0])
 
-# ------------------------------------------------------
-# 3. LIGUES A SUIVRE - VRAIS IDs API-FOOTBALL
-# ------------------------------------------------------
-# CORRECTION : Avant IDs 1,2,3,4,5 faux, maintenant vrais IDs API-Football
-# 2 = Ligue des Champions, 3 = Europa League, 39 = Premier League, etc.
 LIGUES = [
     {"id": 2, "nom": "Ligue des Champions", "pays": "Europe"},
     {"id": 3, "nom": "Europa League", "pays": "Europe"},
@@ -65,14 +42,12 @@ LIGUES = [
 ]
 
 def list_ligues():
-    """Renvoie la liste des ligues."""
     return LIGUES
 
 # ------------------------------------------------------
-# 4. SCANNER LES MATCHS DU JOUR + SEMAINE
+# 1. API-FOOTBALL - Comme avant
 # ------------------------------------------------------
 def appel_api_football(date_str, ligue_id, saison_annee):
-    """Appelle API-Football pour une ligue, une date."""
     try:
         import requests
         url = "https://v3.football.api-sports.io/fixtures"
@@ -103,72 +78,122 @@ def appel_api_football(date_str, ligue_id, saison_annee):
                 "saison": get_saison_auto(),
                 "fixture_id": fixture.get("id", 0),
                 "statut": fixture.get("status", {}).get("short", ""),
+                "source": "API_FOOTBALL",
             })
         return matchs
     except Exception as e:
         print(f"[scanner] Erreur appel API ligue {ligue_id} : {e}", flush=True)
         return []
 
+# ------------------------------------------------------
+# 2. NOUVEAU - TAVILY FALLBACK - Comme SNG BET bot
+# ------------------------------------------------------
+def get_matchs_via_tavily(date_str):
+    """Si API-Football = 0, on demande a Tavily : Quels matchs de Ligue des Champions aujourd'hui ?"""
+    if not TAVILY_API_KEY:
+        print("[scanner] TAVILY_API_KEY manquante, pas de fallback", flush=True)
+        return []
+    try:
+        import requests
+        import re
+        print(f"[scanner] Fallback Tavily pour {date_str}", flush=True)
+        url = "https://api.tavily.com/search"
+        headers = {"Content-Type": "application/json"}
+        payload = {
+            "api_key": TAVILY_API_KEY,
+            "query": f"UEFA Champions League fixtures {date_str} matches today",
+            "search_depth": "advanced",
+            "max_results": 10,
+            "include_answer": True,
+        }
+        r = requests.post(url, json=payload, headers=headers, timeout=30)
+        if r.status_code != 200:
+            print(f"[scanner] Tavily erreur : {r.status_code}", flush=True)
+            return []
+        data = r.json()
+        texte = str(data.get("answer", "")) + " " + str(data.get("results", ""))
+        # On cherche des patterns "Equipe vs Equipe"
+        matchs = []
+        # On cherche dans les resultats les titres qui ont "vs"
+        for res in data.get("results", []):
+            titre = res.get("title", "") + " " + res.get("content", "")
+            # Ex : "Viking vs Feyenoord", "Real Madrid vs Man City"
+            trouves = re.findall(r"([A-Z][A-Za-z ]{2,30})\s+vs\s+([A-Z][A-Za-z ]{2,30})", titre)
+            for dom, ext in trouves:
+                dom = dom.strip()
+                ext = ext.strip()
+                # On evite les doublons et les faux
+                if len(dom) < 3 or len(ext) < 3:
+                    continue
+                if any(m["domicile"] == dom and m["exterieur"] == ext for m in matchs):
+                    continue
+                matchs.append({
+                    "domicile": dom,
+                    "exterieur": ext,
+                    "date": date_str,
+                    "heure": "20:00",
+                    "ligue": "Ligue des Champions",
+                    "ligue_id": 2,
+                    "pays": "Europe",
+                    "saison": get_saison_auto(),
+                    "fixture_id": 0,
+                    "statut": "NS",
+                    "source": "TAVILY_AUTO",
+                })
+        print(f"[scanner] Tavily a trouve : {len(matchs)} matchs", flush=True)
+        return matchs
+    except Exception as e:
+        print(f"[scanner] Erreur Tavily : {e}", flush=True)
+        return []
+
 def scanner_matchs_du_jour():
-    """Scanne les vrais matchs du jour, avec API-Football."""
-    if not API_FOOTBALL_KEY:
-        print("[scanner] API_FOOTBALL_KEY manquante, scan vide", flush=True)
+    if not API_FOOTBALL_KEY and not TAVILY_API_KEY:
+        print("[scanner] Aucune cle API, scan vide", flush=True)
         return []
     aujourdhui = datetime.datetime.now().strftime("%Y-%m-%d")
     saison_annee = get_saison_api()
     saison = get_saison_auto()
     print(f"[scanner] Scan {aujourdhui} Saison {saison}", flush=True)
-    print(f"[scanner] Ligues : {len(LIGUES)}", flush=True)
     tous = []
-    for ligue in LIGUES:
-        matchs_ligue = appel_api_football(aujourdhui, ligue["id"], saison_annee)
-        print(f"[scanner] {ligue['nom']} : {len(matchs_ligue)} matchs", flush=True)
-        tous.extend(matchs_ligue)
+    # Etape 1 - API-Football
+    if API_FOOTBALL_KEY:
+        for ligue in LIGUES:
+            matchs_ligue = appel_api_football(aujourdhui, ligue["id"], saison_annee)
+            print(f"[scanner] {ligue['nom']} : {len(matchs_ligue)} matchs", flush=True)
+            tous.extend(matchs_ligue)
+    print(f"[scanner] Total API-Football : {len(tous)}", flush=True)
+    # Etape 2 - Si 0, on passe sur Tavily, comme SNG BET bot
+    if not tous:
+        print("[scanner] API-Football = 0, on passe sur Tavily", flush=True)
+        tous = get_matchs_via_tavily(aujourdhui)
     print(f"[scanner] Total matchs du jour : {len(tous)}", flush=True)
     return tous
 
 def get_matchs_semaine():
-    """Fonction appelee par le cerveau. Elle renvoie les matchs du jour + semaine.
-    CORRECTION : Avant cette fonction n'existait pas, le cerveau recevait [].
-    """
-    # Pour l'instant on scanne le jour, c'est ce qui compte pour 07:00, 12:00, 18:00
-    # On scanne aujourd'hui, et si 0 match, on essaie demain aussi
     matchs = scanner_matchs_du_jour()
     if matchs:
         return matchs
-    # Si 0 match aujourd'hui, on essaie demain, pour ne pas rester a 0
     try:
         demain = (datetime.datetime.now() + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        saison_annee = get_saison_api()
-        tous_demain = []
-        for ligue in LIGUES:
-            tous_demain.extend(appel_api_football(demain, ligue["id"], saison_annee))
-        print(f"[scanner] Demain {demain} : {len(tous_demain)} matchs", flush=True)
-        return tous_demain
+        print(f"[scanner] Essai demain {demain} avec Tavily", flush=True)
+        return get_matchs_via_tavily(demain)
     except Exception as e:
         print(f"[scanner] Erreur scan demain : {e}", flush=True)
         return []
 
 def scanner_matchs_test():
-    """Matchs de test, pour tester sans API."""
     return [
         {"domicile": "ASEC Mimosas", "exterieur": "Africa Sports", "heure": "16:00", "ligue": "Ligue 1 Cote d'Ivoire", "saison": get_saison_auto()},
-        {"domicile": "Racing d Abidjan", "exterieur": "Stella Club", "heure": "18:00", "ligue": "Ligue 1 Cote d'Ivoire", "saison": get_saison_auto()},
         {"domicile": "Paris FC", "exterieur": "Marseille", "heure": "20:45", "ligue": "Ligue 1 France", "saison": get_saison_auto()},
     ]
 
-# ------------------------------------------------------
-# 5. FILTRER QUE LES PROFILS RETOURNEMENTS
-# ------------------------------------------------------
 def est_profil_retournement(profil):
-    """Verifie si le profil est un retournement."""
     if not profil:
         return False
     profil = str(profil).strip().upper()
     return profil in PROFILS_AUTORISES
 
 def filtrer_3_meilleurs(matchs_analyses):
-    """Prend les analyses et ne garde que les 3 meilleurs."""
     if not matchs_analyses:
         return []
     bons = []
@@ -182,12 +207,10 @@ def filtrer_3_meilleurs(matchs_analyses):
     return top_3
 
 def doit_scanner_maintenant():
-    """Verifie si on est a une heure de scan."""
     now = datetime.datetime.now().strftime("%H:%M")
     return now in HEURES_SCAN
 
 def get_prochain_scan():
-    """Renvoie la prochaine heure de scan."""
     now = datetime.datetime.now().strftime("%H:%M")
     for h in HEURES_SCAN:
         if h > now:
