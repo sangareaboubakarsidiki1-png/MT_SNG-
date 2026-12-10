@@ -22,12 +22,22 @@ import os
 import json
 import datetime
 
+# --- CORRIGE : Heure Abidjan ---
+try:
+    from zoneinfo import ZoneInfo
+    FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
+except Exception:
+    FUSEAU_ABIDJAN = None
+
+def heure_abidjan_str():
+    if FUSEAU_ABIDJAN:
+        return datetime.datetime.now(FUSEAU_ABIDJAN).strftime("%Y-%m-%d %H:%M")
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+
 # ------------------------------------------------------
 # 1. CONFIG - FICHIER JSON
 # ------------------------------------------------------
-# Fichier memoire, lisible sur GitHub, comme un carnet ouvert
 FICHIER_MEMOIRE = "mt_sng_memoire.json"
-# On garde que les 100 dernieres, pour ne jamais bourrer
 MAX_PREDICTIONS = 100
 MAX_ERREURS = 50
 MAX_CORRECTIONS = 20
@@ -53,10 +63,8 @@ def charger_memoire():
     try:
         with open(FICHIER_MEMOIRE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        # Si le fichier est vide ou casse, on repart de vide
         if not isinstance(data, dict):
             return memoire_vide()
-        # On complete les cles manquantes
         vide = memoire_vide()
         for cle in vide:
             if cle not in data:
@@ -69,7 +77,6 @@ def charger_memoire():
 def sauvegarder_memoire(memoire):
     """Ecrit dans le JSON, c'est le bot qui ecrit, pas toi."""
     try:
-        # Nettoyage avant de sauvegarder, pour ne jamais bourrer
         memoire = nettoyer_memoire(memoire)
         with open(FICHIER_MEMOIRE, "w", encoding="utf-8") as f:
             json.dump(memoire, f, indent=2, ensure_ascii=False)
@@ -82,13 +89,9 @@ def sauvegarder_memoire(memoire):
 # 3. ENREGISTRER PREDICTION - AVANT LE MATCH
 # ------------------------------------------------------
 def enregistrer_prediction(prediction):
-    """
-    Enregistre une prediction, avant le match.
-    C'est le bot qui appelle ca a 07:00, 12:00, 18:00.
-    Exemple : ASEC vs Africa, V1/2X, Fatigue, 62%
-    """
+    """Enregistre une prediction, avant le match. C'est le bot qui appelle ca a 07:00, 12:00, 18:00."""
     memoire = charger_memoire()
-    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = heure_abidjan_str()
     item = {
         "date": now,
         "domicile": prediction.get("domicile", "-"),
@@ -100,7 +103,6 @@ def enregistrer_prediction(prediction):
         "resultat": "En attente",
     }
     memoire["predictions"].append(item)
-    # On met a jour les equipes suivies, pour le calcul 50/50
     for equipe in [item["domicile"], item["exterieur"]]:
         if equipe and equipe != "-":
             if equipe not in memoire["equipes_suivies"]:
@@ -112,15 +114,9 @@ def enregistrer_prediction(prediction):
 # 4. ENREGISTRER RESULTAT - APRES LE MATCH, VRAI / FAUX
 # ------------------------------------------------------
 def enregistrer_resultat(domicile, exterieur, vrai_profil, vrai_score=""):
-    """
-    Enregistre le vrai resultat, apres le match, a 23:00.
-    C'est le bot qui appelle ca, tout seul, a 23:00.
-    Il compare ce qu'il avait dit et ce qui s'est vraiment passe.
-    Toi, tu peux ouvrir le JSON et voir Vrai / Faux.
-    """
+    """Enregistre le vrai resultat, apres le match, a 22:00. C'est le bot qui appelle ca, tout seul, a 22:00."""
     memoire = charger_memoire()
-    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    # On cherche la derniere prediction pour ce match
+    now = heure_abidjan_str()
     trouve = None
     for p in reversed(memoire["predictions"]):
         if p.get("domicile") == domicile and p.get("exterieur") == exterieur:
@@ -128,9 +124,7 @@ def enregistrer_resultat(domicile, exterieur, vrai_profil, vrai_score=""):
                 trouve = p
                 break
     if not trouve:
-        # Pas de prediction, on ne peut pas comparer, on n'invente pas
         return False
-    # On compare : Est-ce que le profil predit = vrai profil ?
     predit = str(trouve.get("profil", "")).strip().upper()
     vrai = str(vrai_profil).strip().upper()
     est_vrai = (predit == vrai)
@@ -138,7 +132,6 @@ def enregistrer_resultat(domicile, exterieur, vrai_profil, vrai_score=""):
     trouve["vrai_profil"] = vrai
     trouve["vrai_score"] = vrai_score
     trouve["date_resultat"] = now
-    # On ajoute dans les resultats, pour l'historique
     memoire["resultats"].append({
         "date": now,
         "domicile": domicile,
@@ -148,20 +141,17 @@ def enregistrer_resultat(domicile, exterieur, vrai_profil, vrai_score=""):
         "resultat": trouve["resultat"],
         "raison": trouve.get("raison", "-"),
     })
-    # On met a jour les stats, pour savoir si il est bon
     memoire["stats"]["total"] += 1
     if est_vrai:
         memoire["stats"]["vrai"] += 1
     else:
         memoire["stats"]["faux"] += 1
-    # On met a jour les equipes suivies
     for equipe in [domicile, exterieur]:
         if equipe in memoire["equipes_suivies"]:
             memoire["equipes_suivies"][equipe]["total_matchs"] += 1
-            # Si c'etait un retournement, on ajoute 1
-            if vrai in ["V1/V2", "V2/V1", "V1/2X", "V2/1X"]:
+        if vrai in ["V1/V2", "V2/V1", "V1/2X", "V2/1X"]:
+            if equipe in memoire["equipes_suivies"]:
                 memoire["equipes_suivies"][equipe]["retournements"] += 1
-    # Si il s'est trompe, on ajoute une correction auto
     if not est_vrai:
         ajouter_correction_auto(memoire, trouve)
     sauvegarder_memoire(memoire)
@@ -171,11 +161,7 @@ def enregistrer_resultat(domicile, exterieur, vrai_profil, vrai_score=""):
 # 5. ERREURS + CORRECTIONS - POUR NE JAMAIS REFAIRE
 # ------------------------------------------------------
 def ajouter_erreur(erreur):
-    """
-    Ajoute une erreur, pour ne jamais la refaire.
-    Exemple : Konate = Liverpool, jamais Real
-    C'est le bot qui appelle ca, ou toi si tu veux corriger.
-    """
+    """Ajoute une erreur, pour ne jamais la refaire."""
     if not erreur:
         return False
     memoire = charger_memoire()
@@ -227,12 +213,7 @@ def get_stats():
     return {"total": total, "vrai": vrai, "faux": int(stats.get("faux", 0)), "reussite": reussite}
 
 def nettoyer_memoire(memoire):
-    """
-    Nettoyage auto, pour ne jamais bourrer.
-    On garde que les 100 dernieres predictions, 50 erreurs, 20 corrections.
-    On efface la plus vieille, on garde les recentes.
-    C'est le bot qui fait ca tout seul, avant de sauvegarder.
-    """
+    """Nettoyage auto, pour ne jamais bourrer. On garde que les 100 dernieres."""
     if len(memoire.get("predictions", [])) > MAX_PREDICTIONS:
         memoire["predictions"] = memoire["predictions"][-MAX_PREDICTIONS:]
     if len(memoire.get("resultats", [])) > MAX_PREDICTIONS:
