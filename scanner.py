@@ -1,21 +1,38 @@
 # ======================================================
-# scanner.py - MT-SNG - CORRECTION 09/12
+# scanner.py - MT-SNG - CORRECTION 10/12
 # Role : Trouve les matchs tout seul
 # CORRECTION : Avant si API-Football = 0, on restait a 0
 # Maintenant si API-Football = 0, on passe sur Tavily
-# Comme SNG BET bot qui a trouve Viking vs Feyenoord avec TAVILY_AUTO
+# CORRECTION 10/12 : Heure Abidjan + Heures 07:00, 12:00, 18:00 comme main.py
 # ======================================================
 import os
 import datetime
 
+# --- CORRIGE : Heure Abidjan ---
+try:
+    from zoneinfo import ZoneInfo
+    FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
+except Exception:
+    FUSEAU_ABIDJAN = None
+
+def heure_abidjan():
+    if FUSEAU_ABIDJAN:
+        return datetime.datetime.now(FUSEAU_ABIDJAN)
+    return datetime.datetime.now()
+
+def date_abidjan_str():
+    return heure_abidjan().strftime("%Y-%m-%d")
+
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
-HEURES_SCAN = ["06:55", "12:00", "18:00"]
+
+# CORRIGE : Meme heures que main.py - 07:00, 12:00, 18:00
+HEURES_SCAN = ["07:00", "12:00", "18:00"]
 MAX_MATCHS = 3
 PROFILS_AUTORISES = ["V1/V2", "V2/V1", "V1/2X", "V2/1X"]
 
 def get_saison_auto():
-    now = datetime.datetime.now()
+    now = heure_abidjan()
     annee = now.year
     mois = now.month
     if mois >= 8:
@@ -44,9 +61,6 @@ LIGUES = [
 def list_ligues():
     return LIGUES
 
-# ------------------------------------------------------
-# 1. API-FOOTBALL - Comme avant
-# ------------------------------------------------------
 def appel_api_football(date_str, ligue_id, saison_annee):
     try:
         import requests
@@ -85,11 +99,8 @@ def appel_api_football(date_str, ligue_id, saison_annee):
         print(f"[scanner] Erreur appel API ligue {ligue_id} : {e}", flush=True)
         return []
 
-# ------------------------------------------------------
-# 2. NOUVEAU - TAVILY FALLBACK - Comme SNG BET bot
-# ------------------------------------------------------
 def get_matchs_via_tavily(date_str):
-    """Si API-Football = 0, on demande a Tavily : Quels matchs de Ligue des Champions aujourd'hui ?"""
+    """Si API-Football = 0, on demande a Tavily."""
     if not TAVILY_API_KEY:
         print("[scanner] TAVILY_API_KEY manquante, pas de fallback", flush=True)
         return []
@@ -111,18 +122,13 @@ def get_matchs_via_tavily(date_str):
             print(f"[scanner] Tavily erreur : {r.status_code}", flush=True)
             return []
         data = r.json()
-        texte = str(data.get("answer", "")) + " " + str(data.get("results", ""))
-        # On cherche des patterns "Equipe vs Equipe"
         matchs = []
-        # On cherche dans les resultats les titres qui ont "vs"
         for res in data.get("results", []):
             titre = res.get("title", "") + " " + res.get("content", "")
-            # Ex : "Viking vs Feyenoord", "Real Madrid vs Man City"
             trouves = re.findall(r"([A-Z][A-Za-z ]{2,30})\s+vs\s+([A-Z][A-Za-z ]{2,30})", titre)
             for dom, ext in trouves:
                 dom = dom.strip()
                 ext = ext.strip()
-                # On evite les doublons et les faux
                 if len(dom) < 3 or len(ext) < 3:
                     continue
                 if any(m["domicile"] == dom and m["exterieur"] == ext for m in matchs):
@@ -150,19 +156,17 @@ def scanner_matchs_du_jour():
     if not API_FOOTBALL_KEY and not TAVILY_API_KEY:
         print("[scanner] Aucune cle API, scan vide", flush=True)
         return []
-    aujourdhui = datetime.datetime.now().strftime("%Y-%m-%d")
+    aujourdhui = date_abidjan_str()
     saison_annee = get_saison_api()
     saison = get_saison_auto()
-    print(f"[scanner] Scan {aujourdhui} Saison {saison}", flush=True)
+    print(f"[scanner] Scan {aujourdhui} Saison {saison} - Heure Abidjan", flush=True)
     tous = []
-    # Etape 1 - API-Football
     if API_FOOTBALL_KEY:
         for ligue in LIGUES:
             matchs_ligue = appel_api_football(aujourdhui, ligue["id"], saison_annee)
             print(f"[scanner] {ligue['nom']} : {len(matchs_ligue)} matchs", flush=True)
             tous.extend(matchs_ligue)
     print(f"[scanner] Total API-Football : {len(tous)}", flush=True)
-    # Etape 2 - Si 0, on passe sur Tavily, comme SNG BET bot
     if not tous:
         print("[scanner] API-Football = 0, on passe sur Tavily", flush=True)
         tous = get_matchs_via_tavily(aujourdhui)
@@ -174,7 +178,7 @@ def get_matchs_semaine():
     if matchs:
         return matchs
     try:
-        demain = (datetime.datetime.now() + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        demain = (heure_abidjan() + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
         print(f"[scanner] Essai demain {demain} avec Tavily", flush=True)
         return get_matchs_via_tavily(demain)
     except Exception as e:
@@ -183,8 +187,8 @@ def get_matchs_semaine():
 
 def scanner_matchs_test():
     return [
-        {"domicile": "ASEC Mimosas", "exterieur": "Africa Sports", "heure": "16:00", "ligue": "Ligue 1 Cote d'Ivoire", "saison": get_saison_auto()},
-        {"domicile": "Paris FC", "exterieur": "Marseille", "heure": "20:45", "ligue": "Ligue 1 France", "saison": get_saison_auto()},
+        {"domicile": "ASEC Mimosas", "exterieur": "Africa Sports", "date": date_abidjan_str(), "heure": "16:00", "ligue": "Ligue 1 Cote d'Ivoire", "saison": get_saison_auto()},
+        {"domicile": "Paris FC", "exterieur": "Marseille", "date": date_abidjan_str(), "heure": "20:45", "ligue": "Ligue 1 France", "saison": get_saison_auto()},
     ]
 
 def est_profil_retournement(profil):
@@ -207,11 +211,11 @@ def filtrer_3_meilleurs(matchs_analyses):
     return top_3
 
 def doit_scanner_maintenant():
-    now = datetime.datetime.now().strftime("%H:%M")
+    now = heure_abidjan().strftime("%H:%M")
     return now in HEURES_SCAN
 
 def get_prochain_scan():
-    now = datetime.datetime.now().strftime("%H:%M")
+    now = heure_abidjan().strftime("%H:%M")
     for h in HEURES_SCAN:
         if h > now:
             return h
