@@ -1,5 +1,5 @@
-requests
-pillow
-flask
-gunicorn
-python-telegram-bot
+requests==2.32.3
+Pillow==10.4.0
+Flask==3.0.3
+gunicorn==22.0.0
+python-telegram-bot==21.6
