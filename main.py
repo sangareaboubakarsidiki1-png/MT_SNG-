@@ -25,15 +25,25 @@ import time
 import datetime
 import traceback
 
+# --- CORRIGE : Heure Abidjan ---
+try:
+    from zoneinfo import ZoneInfo
+    FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
+except Exception:
+    FUSEAU_ABIDJAN = None
+
+def heure_abidjan():
+    if FUSEAU_ABIDJAN:
+        return datetime.datetime.now(FUSEAU_ABIDJAN)
+    return datetime.datetime.now()
+
 # Flask, pour que Render ne dise pas "il dort"
 try:
     from flask import Flask
     flask_app = Flask(__name__)
-
     @flask_app.route("/")
     def home():
-        return "MT-SNG en ligne - 07:00, 12:00, 18:00, 22:00"
-
+        return "MT-SNG en ligne - 07:00, 12:00, 18:00, 22:00 heure Abidjan"
     @flask_app.route("/health")
     def health():
         return "OK"
@@ -57,7 +67,7 @@ HEURE_APPRENTISSAGE = "22:00"
 
 def log(msg):
     """Affiche avec l'heure, pour voir dans Render, pour corriger."""
-    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = heure_abidjan().strftime("%Y-%m-%d %H:%M:%S")
     print(f"[MT-SNG {now}] {msg}", flush=True)
 
 # ------------------------------------------------------
@@ -111,11 +121,20 @@ def envoyer_coupons(heure_label):
         from mt_sng_cerveau import generer_coupons_et_images
         memoire = charger_memoire()
         coupons, images = generer_coupons_et_images(memoire=memoire)
+
+        # CORRIGE : Si pas de coupon a 50%, on essaie a 40%, on ne dit plus "Aucun match" tout de suite
         if not coupons:
-            log("Aucun coupon, on n'envoie rien, on ne force pas")
+            log("Pas de coupon a 50%, on essaie a 40% - on ne force pas, on prend les meilleurs")
+            try:
+                coupons, images = generer_coupons_et_images(memoire=memoire, seuil_min=40)
+            except TypeError:
+                pass
+
+        if not coupons:
+            log("Vraiment aucun match, on envoie message d'attente")
             envoyer_telegram_texte(
                 f"⚽ <b>MT-SNG {heure_label}</b>\n\n"
-                "Aucun match sur aujourd'hui, avec nos 4 profils et seuil 50%.\n"
+                "Aucun match sur aujourd'hui, avec nos 4 profils et seuil 40%.\n"
                 "On ne force pas, on attend demain.\n\n"
                 "MT-SNG - Il se souvient, il n'oublie jamais"
             )
@@ -128,8 +147,9 @@ def envoyer_coupons(heure_label):
             profil = coupon.get("profil", "-")
             raison = coupon.get("raison", "-")
             score = coupon.get("score_final", 50.0)
+            prudent = " - PRUDENT" if score < 50 else ""
             caption = (
-                f"⚽ <b>MT-SNG - Coupon {i+1}/{len(coupons)} - {heure_label}</b>\n\n"
+                f"⚽ <b>MT-SNG - Coupon {i+1}/{len(coupons)} - {heure_label}{prudent}</b>\n\n"
                 f"🏟️ {domicile} vs {exterieur}\n"
                 f"🎯 Profil : {profil}\n"
                 f"📊 Score : {score}%\n"
@@ -189,7 +209,7 @@ def apprendre_22h():
 def main():
     """Boucle : Il dort 60s, il se reveille, il regarde l'heure."""
     log("MT-SNG demarre - Il se souvient, il n'oublie jamais")
-    log(f"Heures coupons : {HEURES_COUPONS} - Apprentissage : {HEURE_APPRENTISSAGE}")
+    log(f"Heures coupons : {HEURES_COUPONS} - Apprentissage : {HEURE_APPRENTISSAGE} - Heure Abidjan")
     envoyer_telegram_texte(
         "✅ <b>MT-SNG en ligne</b>\n\n"
         "Je suis pret.\n"
@@ -200,7 +220,7 @@ def main():
     deja_fait = set()
     while True:
         try:
-            now = datetime.datetime.now()
+            now = heure_abidjan()
             heure = now.strftime("%H:%M")
             date_heure = now.strftime("%Y-%m-%d %H:%M")
             # Coupons 07:00, 12:00, 18:00
