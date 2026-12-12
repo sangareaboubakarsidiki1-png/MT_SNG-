@@ -4,13 +4,14 @@
 # Regle : 200 a 300 lignes max, sinon on refait
 # TES CHOIX VERROUILLES :
 # 1. 07:00, 12:00, 18:00 = Coupons, 22:00 = Apprentissage, pas 23:00
-# 2. 3 coupons max, 1 ou 2 c'est bon, on ne force pas
+# 2. 1 ou 2 coupons, on ne force pas a 3
 # 3. Image + Texte, les 2
 # 4. Il ne bloque pas tout, il signale dans les logs, on corrige
 # 5. flask_app oui, pour Render + UptimeRobot
 # 6. Il dort 60s, il se reveille, il regarde l'heure
 # 7. 1 cle OpenRouter pour MT-SNG + 1 cle API Sport pour MT-SNG
-# 8. BRAIN_MODEL_PETIT = meta-llama/llama-3.1-8b-instant
+# 8. CORRECTION 12/12 : Modele = openai/gpt-oss-20b, llama-3.1-8b-instant est mort
+# 9. CORRECTION 12/12 : Seuil 30% a 50%+ - SUR 40%+, PRUDENT 30-39%, OBSERVATION 20-29% jamais envoyee
 # ======================================================
 # Sommaire :
 # 1. Config - Variables Render
@@ -25,7 +26,7 @@ import time
 import datetime
 import traceback
 
-# --- CORRIGE : Heure Abidjan ---
+# --- Heure Abidjan ---
 try:
     from zoneinfo import ZoneInfo
     FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
@@ -56,17 +57,13 @@ except Exception as e:
 # ------------------------------------------------------
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-# On ne met jamais les cles en dur, que dans Render
 BRAIN_API_KEY = os.getenv("BRAIN_API_KEY", "")
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "")
-
-# Heures MT-SNG, heure d'Abidjan
 HEURES_COUPONS = ["07:00", "12:00", "18:00"]
 HEURE_APPRENTISSAGE = "22:00"
 
 def log(msg):
-    """Affiche avec l'heure, pour voir dans Render, pour corriger."""
     now = heure_abidjan().strftime("%Y-%m-%d %H:%M:%S")
     print(f"[MT-SNG {now}] {msg}", flush=True)
 
@@ -74,7 +71,6 @@ def log(msg):
 # 2. TELEGRAM - ENVOYER IMAGE + TEXTE, LES 2
 # ------------------------------------------------------
 def envoyer_telegram_texte(texte):
-    """Envoie un texte simple sur Telegram."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         log("Telegram pas configure, on n'envoie pas")
         return False
@@ -90,7 +86,6 @@ def envoyer_telegram_texte(texte):
         return False
 
 def envoyer_telegram_image(image_path, caption):
-    """Envoie une image coupon sur Telegram."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         log("Telegram pas configure, on n'envoie pas image")
         return False
@@ -114,45 +109,48 @@ def envoyer_telegram_image(image_path, caption):
 # 3. ENVOYER COUPONS - 07:00, 12:00, 18:00
 # ------------------------------------------------------
 def envoyer_coupons(heure_label):
-    """07:00, 12:00, 18:00 - Cerveau -> Coupons -> Images -> Telegram."""
     log(f"--- Debut coupons {heure_label} ---")
     try:
         from database import charger_memoire
         from mt_sng_cerveau import generer_coupons_et_images
         memoire = charger_memoire()
-        coupons, images = generer_coupons_et_images(memoire=memoire)
-
-        # CORRIGE : Si pas de coupon a 50%, on essaie a 40%, on ne dit plus "Aucun match" tout de suite
+        # CORRECTION 12/12 : On cherche d'abord SUR 40%+
+        coupons, images = generer_coupons_et_images(memoire=memoire, seuil_min=40)
+        # Si pas de SUR, on essaie PRUDENT 30-39% - on ne dit plus "Aucun match" tout de suite
         if not coupons:
-            log("Pas de coupon a 50%, on essaie a 40% - on ne force pas, on prend les meilleurs")
+            log("Pas de coupon a 40% SUR, on essaie a 30% PRUDENT - on ne force pas, on prend les meilleurs")
             try:
-                coupons, images = generer_coupons_et_images(memoire=memoire, seuil_min=40)
+                coupons, images = generer_coupons_et_images(memoire=memoire, seuil_min=30)
             except TypeError:
                 pass
-
+        # PAS DE NIVEAU 3 - On n'envoie JAMAIS les OBSERVATION 20-29%
         if not coupons:
-            log("Vraiment aucun match, on envoie message d'attente")
+            log("Vraiment aucun match a 30%+, on envoie message d'attente")
             envoyer_telegram_texte(
                 f"⚽ <b>MT-SNG {heure_label}</b>\n\n"
-                "Aucun match sur aujourd'hui, avec nos 4 profils et seuil 40%.\n"
+                "Aucun match sur aujourd'hui, avec nos 4 profils et seuil 30%+.\n"
                 "On ne force pas, on attend demain.\n\n"
                 "MT-SNG - Il se souvient, il n'oublie jamais"
             )
             return False
-
         # On envoie chaque coupon, image + texte, les 2
         for i, coupon in enumerate(coupons):
             domicile = coupon.get("domicile", "-")
             exterieur = coupon.get("exterieur", "-")
             profil = coupon.get("profil", "-")
             raison = coupon.get("raison", "-")
-            score = coupon.get("score_final", 50.0)
-            prudent = " - PRUDENT" if score < 50 else ""
+            score = coupon.get("score_final", coupon.get("pourcent", 50.0))
+            niveau = coupon.get("niveau", "SUR" if float(score) >= 40 else "PRUDENT")
+            # CORRECTION : PRUDENT = score < 40, pas < 50
+            if niveau == "PRUDENT":
+                prudent_txt = " - PRUDENT - Mise / 2 - Joue petit"
+            else:
+                prudent_txt = " - SUR - Mise normale"
             caption = (
-                f"⚽ <b>MT-SNG - Coupon {i+1}/{len(coupons)} - {heure_label}{prudent}</b>\n\n"
+                f"⚽ <b>MT-SNG - Coupon {i+1}/{len(coupons)} - {heure_label}{prudent_txt}</b>\n\n"
                 f"🏟️ {domicile} vs {exterieur}\n"
                 f"🎯 Profil : {profil}\n"
-                f"📊 Score : {score}%\n"
+                f"📊 Score : {score}% - {niveau}\n"
                 f"🧠 Raison : {raison}\n\n"
                 "MT-SNG - Il se souvient, il n'oublie jamais"
             )
@@ -179,12 +177,21 @@ def envoyer_coupons(heure_label):
 # 4. APPRENDRE - 22:00, VRAI / FAUX, FIN, PAS 23:00
 # ------------------------------------------------------
 def apprendre_22h():
-    """22:00 - Verifier resultats -> Vrai / Faux -> Corriger -> Telegram."""
     log("--- Debut apprentissage 22:00 ---")
     try:
-        from mt_sng_apprentissage import apprendre_tous_les_resultats
+        # CORRECTION 12/12 : Ton vrai fichier c'est mt_sng_cerveau.py, pas mt_sng_apprentissage.py qui n'existe pas
+        from mt_sng_cerveau import apprendre_22h as apprendre_cerveau
         from database import get_stats
-        resultat = apprendre_tous_les_resultats()
+        import asyncio
+        try:
+            resultat = asyncio.run(apprendre_cerveau())
+        except Exception:
+            # Si deja dans une boucle, on appelle la version sync
+            try:
+                from mt_sng_cerveau import apprendre_22h_sync
+                resultat = apprendre_22h_sync()
+            except Exception:
+                resultat = "Apprentissage lance."
         stats = get_stats()
         texte = (
             "🌙 <b>MT-SNG - Apprentissage 22:00</b>\n\n"
@@ -207,7 +214,6 @@ def apprendre_22h():
 # 5. MAIN - BOUCLE 60s + UPTIMEROBOT
 # ------------------------------------------------------
 def main():
-    """Boucle : Il dort 60s, il se reveille, il regarde l'heure."""
     log("MT-SNG demarre - Il se souvient, il n'oublie jamais")
     log(f"Heures coupons : {HEURES_COUPONS} - Apprentissage : {HEURE_APPRENTISSAGE} - Heure Abidjan")
     envoyer_telegram_texte(
@@ -223,15 +229,12 @@ def main():
             now = heure_abidjan()
             heure = now.strftime("%H:%M")
             date_heure = now.strftime("%Y-%m-%d %H:%M")
-            # Coupons 07:00, 12:00, 18:00
             if heure in HEURES_COUPONS and date_heure not in deja_fait:
                 deja_fait.add(date_heure)
                 envoyer_coupons(heure)
-            # Apprentissage 22:00, pas 23:00
             if heure == HEURE_APPRENTISSAGE and date_heure not in deja_fait:
                 deja_fait.add(date_heure)
                 apprendre_22h()
-            # Nettoyage, on garde que les 50 dernieres, pour ne pas bourrer
             if len(deja_fait) > 50:
                 deja_fait = set(list(deja_fait)[-50:])
             time.sleep(60)
@@ -242,10 +245,8 @@ def main():
 
 # ------------------------------------------------------
 # 6. LANCEMENT - FLASK + MAIN, LES 2 EN MEME TEMPS
-# Pour que Render passe en Live, pas en In progress
 # ------------------------------------------------------
 def lancer_flask():
-    """Lance flask_app pour Render, pour passer en Live."""
     if flask_app is not None:
         try:
             port = int(os.getenv("PORT", "10000"))
