@@ -1,14 +1,16 @@
 # ======================================================
-# scanner.py - MT-SNG - CORRECTION 10/12
+# scanner.py - MT-SNG - CORRECTION 12/12
 # Role : Trouve les matchs tout seul
-# CORRECTION : Avant si API-Football = 0, on restait a 0
-# Maintenant si API-Football = 0, on passe sur Tavily
-# CORRECTION 10/12 : Heure Abidjan + Heures 07:00, 12:00, 18:00 comme main.py
+# TES CHOIX :
+# 1. 1 ou 2 matchs c'est bon, on ne force pas a 3 -> MAX_MATCHS = 2
+# 2. Si API-Football = 0, on passe sur Tavily
+# 3. Heure Abidjan + Heures 07:00, 12:00, 18:00
+# 4. On N'ENVOIE PAS les OBSERVATION 20-29% - juste pour apprendre
 # ======================================================
 import os
 import datetime
 
-# --- CORRIGE : Heure Abidjan ---
+# --- Heure Abidjan ---
 try:
     from zoneinfo import ZoneInfo
     FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
@@ -26,9 +28,9 @@ def date_abidjan_str():
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 
-# CORRIGE : Meme heures que main.py - 07:00, 12:00, 18:00
 HEURES_SCAN = ["07:00", "12:00", "18:00"]
-MAX_MATCHS = 3
+# CORRECTION : 1 ou 2 matchs, on ne force pas a 3
+MAX_MATCHS = 2
 PROFILS_AUTORISES = ["V1/V2", "V2/V1", "V1/2X", "V2/1X"]
 
 def get_saison_auto():
@@ -44,6 +46,7 @@ def get_saison_api():
     saison = get_saison_auto()
     return int(saison.split("-")[0])
 
+# Tes ligues - gardees comme tu les as mises
 LIGUES = [
     {"id": 2, "nom": "Ligue des Champions", "pays": "Europe"},
     {"id": 3, "nom": "Europa League", "pays": "Europe"},
@@ -91,6 +94,7 @@ def appel_api_football(date_str, ligue_id, saison_annee):
                 "pays": league.get("country", ""),
                 "saison": get_saison_auto(),
                 "fixture_id": fixture.get("id", 0),
+                "id": fixture.get("id", 0),
                 "statut": fixture.get("status", {}).get("short", ""),
                 "source": "API_FOOTBALL",
             })
@@ -100,7 +104,7 @@ def appel_api_football(date_str, ligue_id, saison_annee):
         return []
 
 def get_matchs_via_tavily(date_str):
-    """Si API-Football = 0, on demande a Tavily."""
+    """Si API-Football = 0, on demande a Tavily - CORRECTION : toutes les ligues, pas que C1."""
     if not TAVILY_API_KEY:
         print("[scanner] TAVILY_API_KEY manquante, pas de fallback", flush=True)
         return []
@@ -110,9 +114,10 @@ def get_matchs_via_tavily(date_str):
         print(f"[scanner] Fallback Tavily pour {date_str}", flush=True)
         url = "https://api.tavily.com/search"
         headers = {"Content-Type": "application/json"}
+        # CORRECTION : on cherche les 5 championnats + C1, pas que C1
         payload = {
             "api_key": TAVILY_API_KEY,
-            "query": f"UEFA Champions League fixtures {date_str} matches today",
+            "query": f"football fixtures matches today {date_str} Premier League La Liga Serie A Bundesliga Ligue 1 Champions League",
             "search_depth": "advanced",
             "max_results": 10,
             "include_answer": True,
@@ -134,17 +139,9 @@ def get_matchs_via_tavily(date_str):
                 if any(m["domicile"] == dom and m["exterieur"] == ext for m in matchs):
                     continue
                 matchs.append({
-                    "domicile": dom,
-                    "exterieur": ext,
-                    "date": date_str,
-                    "heure": "20:00",
-                    "ligue": "Ligue des Champions",
-                    "ligue_id": 2,
-                    "pays": "Europe",
-                    "saison": get_saison_auto(),
-                    "fixture_id": 0,
-                    "statut": "NS",
-                    "source": "TAVILY_AUTO",
+                    "domicile": dom, "exterieur": ext, "date": date_str, "heure": "20:00",
+                    "ligue": "Tavily", "ligue_id": 0, "pays": "", "saison": get_saison_auto(),
+                    "fixture_id": 0, "id": f"tavily_{len(matchs)}", "statut": "NS", "source": "TAVILY_AUTO",
                 })
         print(f"[scanner] Tavily a trouve : {len(matchs)} matchs", flush=True)
         return matchs
@@ -173,6 +170,16 @@ def scanner_matchs_du_jour():
     print(f"[scanner] Total matchs du jour : {len(tous)}", flush=True)
     return tous
 
+# ------------------------------------------------------
+# CORRECTION 12/12 : Alias pour mt_sng.py
+# mt_sng.py appelle scan_today_matches(), il faut que ca existe
+# Sinon il tombait sur return [] et disait 0 match
+# ------------------------------------------------------
+async def scan_today_matches():
+    """Version async pour mt_sng.py - renvoie TOUS les matchs, sans filtrer a 40%.
+    Le tri SUR / PRUDENT / OBSERVATION se fait dans mt_sng.py, pas ici."""
+    return scanner_matchs_du_jour()
+
 def get_matchs_semaine():
     matchs = scanner_matchs_du_jour()
     if matchs:
@@ -198,17 +205,34 @@ def est_profil_retournement(profil):
     return profil in PROFILS_AUTORISES
 
 def filtrer_3_meilleurs(matchs_analyses):
+    """Garde pour compatibilite - mais maintenant 1 ou 2 matchs, pas 3.
+    Et on ne jette plus les OBSERVATION ici, on les garde pour le cerveau."""
+    return filtrer_1_ou_2_meilleurs(matchs_analyses)
+
+def filtrer_1_ou_2_meilleurs(matchs_analyses):
+    """CORRECTION : 1 ou 2 matchs, on ne force pas a 3.
+    On garde SUR + PRUDENT pour envoyer, OBSERVATION pour apprendre."""
     if not matchs_analyses:
         return []
     bons = []
     for m in matchs_analyses:
         profil = m.get("profil", m.get("htft", ""))
-        if est_profil_retournement(profil):
+        # On garde meme si profil vide, on laissera mt_sng.py calculer le %
+        if not profil or est_profil_retournement(profil):
             bons.append(m)
-    bons_sorted = sorted(bons, key=lambda x: float(x.get("confiance", 0)), reverse=True)
-    top_3 = bons_sorted[:MAX_MATCHS]
-    print(f"[scanner] {len(bons)} retournements trouves, on garde {len(top_3)}", flush=True)
-    return top_3
+    # Tri par % : pourcent > prob > confiance
+    def cle_tri(x):
+        try:
+            return float(x.get("pourcent", x.get("prob", x.get("confiance", 0))) or 0)
+        except:
+            return 0
+    bons_sorted = sorted(bons, key=cle_tri, reverse=True)
+    # CORRECTION : on ne garde que ceux a 30%+ pour envoyer
+    # Les 20-29% restent en base pour le cerveau, mais pas dans la liste a envoyer
+    a_envoyer = [m for m in bons_sorted if cle_tri(m) >= 30]
+    top_2 = a_envoyer[:MAX_MATCHS]
+    print(f"[scanner] {len(bons)} retournements trouves, on garde {len(top_2)} (1 ou 2, pas 3)", flush=True)
+    return top_2
 
 def doit_scanner_maintenant():
     now = heure_abidjan().strftime("%H:%M")
