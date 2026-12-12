@@ -1,16 +1,18 @@
 # ======================================================
-# mt_sng.py - MT-SNG - 246 lignes
-# Role : Meme code que mt_sng_llm.py, pour compatibilite
-# Si un fichier appelle mt_sng, il ne plante pas
-# Regle : 200 a 300 lignes max, sinon on refait
+# mt_sng.py - MT-SNG - VERSION CORRIGEE
+# Role : Cerveau MT-SNG, 7 blocs + 10 questions
+# Regle : 200 a 300 lignes max
 # TES CHOIX :
-# 1. 1 ou 2 matchts c'est bon, on ne force pas a 3
+# 1. 1 ou 2 matchs c'est bon, on ne force pas a 3
 # 2. 7 blocs : 6 blocs + 1 bloc 2e MT
 # 3. 10 questions : entraineur + caractere + buts 2e MT
 # 4. Tavily = son Google, il ameliore sa connaissance
 # 5. Il n'invente rien, s'il ne trouve pas, il met -
 # 6. Correction Python, pas 2eme appel 8b
-# CORRECTION 10/12 : Modele instant + enregistrer dans database.py
+# CORRECTION 12/12 : Modele mort -> gpt-oss-20b + % SUR/PRUDENT/OBSERVATION
+# - SUR 40%+ -> On envoie, mise normale
+# - PRUDENT 30-39% -> On envoie, mise / 2
+# - OBSERVATION 20-29% -> On N'ENVOIE PAS, juste appris a 22:00
 # ======================================================
 import os
 import json
@@ -22,8 +24,8 @@ BRAIN_API_KEY = os.getenv("BRAIN_API_KEY", "").strip()
 BRAIN_API_URL = os.getenv("BRAIN_API_URL", "https://openrouter.ai/api/v1/chat/completions").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 
-# Meme modele que main.py - instant, pas instruct
-MODELE_8B = "meta-llama/llama-3.1-8b-instant"
+# CORRECTION : llama-3.1-8b-instant est mort, on passe a gpt-oss-20b qui marche sur OpenRouter
+MODELE_8B = "openai/gpt-oss-20b"
 TEMPERATURE = 0.1
 
 def get_config():
@@ -35,10 +37,10 @@ def get_config():
     return {"ok": True, "msg": "OK"}
 
 # ------------------------------------------------------
-# 2. APPELER LLAMA - IL PARLE AU 8B
+# 2. APPELER LE MODELE - IL PARLE AU MODELE
 # ------------------------------------------------------
 def appeler_llama(prompt):
-    """Parle au 8b, temperature 0.1, tres serieux. Si pas de cle, il renvoie vide, il n'invente pas."""
+    """Parle au modele, temperature 0.1, tres serieux. Si pas de cle, il renvoie vide, il n'invente pas."""
     if not BRAIN_API_KEY:
         return ""
     try:
@@ -59,12 +61,12 @@ def appeler_llama(prompt):
         )
         with urllib.request.urlopen(req, timeout=30) as r:
             resp = json.loads(r.read().decode("utf-8"))
-        choix = resp.get("choices", [])
-        if not choix:
-            return ""
-        return choix[0].get("message", {}).get("content", "")
+            choix = resp.get("choices", [])
+            if not choix:
+                return ""
+            return choix[0].get("message", {}).get("content", "")
     except Exception as e:
-        print(f"[mt_sng] Erreur 8b : {e}", flush=True)
+        print(f"[mt_sng] Erreur modele : {e}", flush=True)
         return ""
 
 # ------------------------------------------------------
@@ -90,14 +92,72 @@ def _tavily_search(query, time_range="month"):
         )
         with urllib.request.urlopen(req, timeout=30) as r:
             resp = json.loads(r.read().decode("utf-8"))
-        textes = []
-        for res in resp.get("results", [])[:5]:
-            textes.append(str(res.get("content", "")))
-        texte = "\n".join(textes)[:5000]
-        return texte
+            textes = []
+            for res in resp.get("results", [])[:5]:
+                textes.append(str(res.get("content", "")))
+            texte = "\n".join(textes)[:5000]
+            return texte
     except Exception as e:
         print(f"[mt_sng] Erreur Tavily : {e}", flush=True)
         return ""
+
+# ------------------------------------------------------
+# 3bis. CALCUL % - CORRECTION 12/12 - PYTHON, PAS 2e APPEL
+# ------------------------------------------------------
+def calculer_pourcent_et_niveau(resultat):
+    """Calcule le % MT/FIN en Python, a partir de la forme, pas avec le modele.
+    C'est ca qui permet le tri SUR / PRUDENT / OBSERVATION."""
+    forme_a = str(resultat.get("forme_a", "-"))
+    forme_b = str(resultat.get("forme_b", "-"))
+    buteur_a = str(resultat.get("buteur_a", "-"))
+    buteur_b = str(resultat.get("buteur_b", "-"))
+    buts_2e = str(resultat.get("buts_2e_mt", "-"))
+
+    # Base retournement : 22% - c'est le niveau de depart pour un V1/V2 ou V2/V1
+    score = 22
+
+    # Forme : si A fort (3V+ sur 5) -> +8, si B fort -> +8
+    if "3V" in forme_a or "4V" in forme_a or "5V" in forme_a:
+        score += 8
+    if "3V" in forme_b or "4V" in forme_b or "5V" in forme_b:
+        score += 8
+    # Forme faible : -5
+    if "0V" in forme_a or "1V" in forme_a:
+        score -= 5
+    if "0V" in forme_b or "1V" in forme_b:
+        score -= 5
+
+    # Buteurs presents : +4 chacun, sinon 0, jamais invente
+    if buteur_a != "-" and len(buteur_a) > 2:
+        score += 4
+    if buteur_b != "-" and len(buteur_b) > 2:
+        score += 4
+
+    # Buts 2e MT : si on a des infos 2e MT, +4
+    if buts_2e != "-" and len(buts_2e) > 3:
+        score += 4
+
+    # On bloque entre 15% et 55% pour ne jamais dire n'importe quoi
+    if score < 15:
+        score = 15
+    if score > 55:
+        score = 55
+
+    # Niveau selon TON choix 30% a 50%+
+    if score >= 40:
+        niveau = "SUR"
+    elif score >= 30:
+        niveau = "PRUDENT"
+    elif score >= 20:
+        niveau = "OBSERVATION"
+    else:
+        niveau = "JETER"
+
+    resultat["pourcent"] = float(score)
+    resultat["prob"] = float(score)
+    resultat["confiance"] = float(score)
+    resultat["niveau"] = niveau
+    return resultat
 
 # ------------------------------------------------------
 # 4. ANALYSER UN MATCH - 7 BLOCS + 10 QUESTIONS
@@ -107,7 +167,6 @@ def analyser_un_match(A, B, infos=None, source="MT-SNG"):
     infos = infos or {}
     print(f"[mt_sng] Plan : 1. Forme A et B, 2. Buteurs, 3. 2e MT", flush=True)
     saison = infos.get("saison", "2026-2027")
-
     bloc_a_5 = _tavily_search(f"{A} 5 derniers matchs resultats saison {saison}", "month")
     bloc_b_5 = _tavily_search(f"{B} 5 derniers matchs resultats saison {saison}", "month")
     bloc_prochain = _tavily_search(f"{A} vs {B} prochain match date heure", "week")
@@ -140,21 +199,15 @@ Reponds en 10 lignes, exactement comme ca :
 
     reponse = appeler_llama(prompt)
     if not reponse:
-        return {
-            "domicile": A,
-            "exterieur": B,
-            "profil": "V1/2X",
-            "raison": "Forme",
-            "confiance": 50.0,
-            "forme_a": "-",
-            "forme_b": "-",
-            "buteur_a": "-",
-            "buteur_b": "-",
-            "date_heure": "-",
-            "h2h": "-",
-            "entraineur": "-",
-            "buts_2e_mt": "-",
+        # CORRECTION : si le modele ne repond pas, on ne met plus 50% au hasard
+        # On met 15% = JETER, pour ne pas envoyer un faux coupon
+        resultat_vide = {
+            "domicile": A, "exterieur": B, "profil": "V1/2X", "raison": "Forme",
+            "confiance": 15.0, "pourcent": 15.0, "prob": 15.0, "niveau": "JETER",
+            "forme_a": "-", "forme_b": "-", "buteur_a": "-", "buteur_b": "-",
+            "date_heure": "-", "h2h": "-", "entraineur": "-", "buts_2e_mt": "-",
         }
+        return resultat_vide
 
     resultat = {"domicile": A, "exterieur": B, "profil": "V1/2X", "raison": "Forme"}
     for ligne in str(reponse).split("\n"):
@@ -181,7 +234,8 @@ Reponds en 10 lignes, exactement comme ca :
             resultat["buts_2e_mt"] = ligne.split(":", 1)[-1].strip()[:50]
 
     resultat = corriger_en_python(resultat, A, B)
-
+    # CORRECTION : calcul % en Python, pas avec le modele
+    resultat = calculer_pourcent_et_niveau(resultat)
     try:
         from database import enregistrer_prediction
         enregistrer_prediction(resultat)
@@ -193,7 +247,7 @@ Reponds en 10 lignes, exactement comme ca :
 # 5. CORRECTION PYTHON, PAS 8B
 # ------------------------------------------------------
 def corriger_en_python(resultat, A, B):
-    """Si le 8b a mis une formation comme forme, on corrige en -."""
+    """Si le modele a mis une formation comme forme, on corrige en -."""
     for cle in ["forme_a", "forme_b"]:
         val = str(resultat.get(cle, "")).strip()
         if "-" in val and len(val) <= 7 and "V" not in val and "D" not in val and "N" not in val:
