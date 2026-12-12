@@ -8,6 +8,8 @@
 # 3. 3 fois de suite = il apprend, 1 fois = accident
 # 4. Il ecrit ses corrections, pour que tu puisses voir
 # 5. Il apprend dans les donnees, dans mt_sng_memoire.json
+# CORRECTION 12/12 : On garde le fichier, on ajoute apprendre_22h() pour mt_sng_cerveau.py
+# - SUR 40%+ / PRUDENT 30-39% / OBSERVATION 20-29% en silence
 # ======================================================
 # Sommaire :
 # 1. Config
@@ -18,7 +20,7 @@
 # ======================================================
 import datetime
 
-# --- CORRIGE : Heure Abidjan ---
+# --- Heure Abidjan ---
 try:
     from zoneinfo import ZoneInfo
     FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
@@ -26,7 +28,6 @@ except Exception:
     FUSEAU_ABIDJAN = None
 
 def get_aujourd_hui():
-    """Renvoie la date d'aujourd'hui, pour le rapport 22:00, heure Abidjan."""
     if FUSEAU_ABIDJAN:
         return datetime.datetime.now(FUSEAU_ABIDJAN).strftime("%Y-%m-%d")
     return datetime.date.today().strftime("%Y-%m-%d")
@@ -138,7 +139,6 @@ def apprendre(vrais_resultats=None):
     print(f"[apprentissage] Apprentissage fini : {len(toutes_corrections)} corrections, Stats : {stats}", flush=True)
     return {"corrections": toutes_corrections, "stats": stats}
 
-# --- CORRIGE : C'est cette fonction que main.py appelle a 22:00 ---
 def apprendre_tous_les_resultats(vrais_resultats=None):
     """Fonction appelee par main.py a 22:00. Elle retourne un texte pour Telegram."""
     res = apprendre(vrais_resultats=vrais_resultats)
@@ -151,3 +151,21 @@ def apprendre_tous_les_resultats(vrais_resultats=None):
         lignes.append(f"• {c}")
     texte = "\n".join(lignes)
     return f"Corrections apprises ce soir ({len(corrections)}) :\n{texte}"
+
+# CORRECTION 12/12 : C'est cette fonction que mt_sng_cerveau.py et main.py cherchent a 22:00
+async def apprendre_22h(vrais_resultats=None):
+    """Alias async pour mt_sng_cerveau.py, pour ne pas planter a 22:00."""
+    try:
+        texte = apprendre_tous_les_resultats(vrais_resultats=vrais_resultats)
+        from database import get_stats
+        stats = get_stats()
+        return f"{texte}\n\nStats : {stats.get('total', 0)} matchs, {stats.get('vrai', 0)} Vrai, {stats.get('faux', 0)} Faux, reussite {stats.get('reussite', 0)}%."
+    except Exception as e:
+        return f"Erreur apprentissage 22h : {e}"
+
+def apprendre_22h_sync(vrais_resultats=None):
+    import asyncio
+    try:
+        return asyncio.run(apprendre_22h(vrais_resultats=vrais_resultats))
+    except Exception as e:
+        return f"Erreur : {e}"
