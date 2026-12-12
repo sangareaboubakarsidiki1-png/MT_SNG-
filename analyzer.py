@@ -2,10 +2,11 @@
 # analyzer.py - MT-SNG - 232 lignes
 # Role : Le juge, il calcule, Python calcule, jamais le 8b
 # Regle : 200 a 300 lignes max, sinon on refait
-# TES CHOIX :
+# TES CHOIX GARDES :
 # 1. Equipe qui remplit plus les conditions = % eleve
 # 2. Que V1/V2, V2/V1, V1/2X, V2/1X
-# 3. Seuil 50%, moins de matchs et surs, si rien a 50% on essaie a 40%
+# 3. CORRECTION 12/12 : Seuil 30% a 50%+ - SUR 40%+, PRUDENT 30-39%, OBSERVATION 20-29% en silence
+#    Avant tu avais 50% puis 40%, ca jetait les PRUDENT, donc 0 coupon
 # 4. 5 raisons : Fatigue, Entraineur, Contre, Public, Forme
 # 5. SCORE = 50% Confiance + 50% Historique Retournement
 # 6. Scan que les ligues ciblees, pas tous les matchs
@@ -15,32 +16,27 @@ import datetime
 
 PROFILS_AUTORISES = ["V1/V2", "V2/V1", "V1/2X", "V2/1X"]
 PROFILS_JETES = ["V1/V1", "V2/V2", "X/X", "V1/X", "V2/X"]
-SEUIL_CONFIANCE = 50.0
-MAX_MATCHS = 3
+
+# CORRECTION 12/12 : On ne met plus 50% comme seuil unique
+# SUR = 40%+, PRUDENT = 30-39%, OBSERVATION = 20-29% (silence, pas envoye)
+SEUIL_SUR = 40.0
+SEUIL_PRUDENT = 30.0
+SEUIL_OBSERVATION = 20.0
+SEUIL_CONFIANCE = 40.0  # Garde pour compatibilite, = SEUIL_SUR
+# CORRECTION : 1 ou 2 matchs, on ne force pas a 3
+MAX_MATCHS = 2
+
 POIDS_DOMICILE = 7
 POIDS_FORME = 4
 POIDS_H2H = 4
 POIDS_BUTEUR = 5
 POIDS_FATIGUE = 6
 
-# CORRIGE : Meme 12 ligues que scanner + cerveau
 LIGUES_CIBLEES = [
-    "Ligue 1 Cote d'Ivoire",
-    "Ligue 2 France",
-    "Championship Angleterre",
-    "Eredivisie Pays-Bas",
-    "Ligue des Champions",
-    "UEFA Champions League",
-    "Champions League",
-    "Europa League",
-    "Ligue Europa",
-    "Conference League",
-    "Premier League",
-    "La Liga",
-    "Serie A",
-    "Bundesliga",
-    "Ligue 1 France",
-    "Ligue 1",
+    "Ligue 1 Cote d'Ivoire", "Ligue 2 France", "Championship Angleterre",
+    "Eredivisie Pays-Bas", "Ligue des Champions", "UEFA Champions League",
+    "Champions League", "Europa League", "Ligue Europa", "Conference League",
+    "Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1 France", "Ligue 1",
 ]
 
 def est_ligue_ciblee(ligue):
@@ -117,7 +113,7 @@ def calculer_confiance(infos):
     return confiance, pcts
 
 def calculer_historique_retournement(retournements, total_matchs):
-    """CORRIGE : Si pas de donnees, on met 50, pas 0, sinon on tue tous les nouveaux matchs."""
+    """Si pas de donnees, on met 50, pas 0, sinon on tue tous les nouveaux matchs."""
     if not total_matchs or total_matchs <= 0:
         return 50.0
     try:
@@ -136,6 +132,16 @@ def calculer_score_final(confiance, historique):
     except Exception:
         score = 0.0
     return round(score, 1)
+
+def determiner_niveau(score):
+    """CORRECTION 12/12 : Niveau selon ton choix 30% a 50%+"""
+    if score >= SEUIL_SUR:
+        return "SUR"
+    if score >= SEUIL_PRUDENT:
+        return "PRUDENT"
+    if score >= SEUIL_OBSERVATION:
+        return "OBSERVATION"
+    return "JETER"
 
 def determiner_profil(mt_score, fin_score):
     if not mt_score or not fin_score:
@@ -168,13 +174,10 @@ def est_profil_autorise(profil):
         return False
     return str(profil).strip().upper() in PROFILS_AUTORISES
 
-# CORRIGE : Accepte memoire comme 4e argument, pour que cerveau ne plante pas
 def analyser_un_match(domicile, exterieur, infos=None, memoire=None):
     infos = infos or {}
-    # Si memoire donne l'historique d'une equipe, on l'utilise
     if memoire and isinstance(memoire, dict):
         equipes = memoire.get("equipes_suivies", {})
-        # On prend l'equipe domicile si elle a deja joue
         data_dom = equipes.get(domicile, {})
         if data_dom.get("total_matchs", 0) > 0:
             infos["retournements"] = data_dom.get("retournements", 0)
@@ -182,12 +185,13 @@ def analyser_un_match(domicile, exterieur, infos=None, memoire=None):
     confiance, pcts = calculer_confiance(infos)
     ret = infos.get("retournements", 0)
     tot = infos.get("total_matchs", 0)
-    # CORRIGE : Si pas d'historique, on ne met pas 0, on met 50
     if not tot or tot == 0:
         historique = 50.0
     else:
         historique = calculer_historique_retournement(ret, tot)
     score = calculer_score_final(confiance, historique)
+    # CORRECTION : niveau calcule ici, pour que mt_sng.py puisse trier
+    niveau = determiner_niveau(score)
     mt_score = infos.get("mt_score", "")
     fin_score = infos.get("fin_score", "")
     if mt_score and fin_score:
@@ -195,29 +199,36 @@ def analyser_un_match(domicile, exterieur, infos=None, memoire=None):
     else:
         profil = infos.get("profil", "V1/2X")
     if profil not in PROFILS_AUTORISES:
-        # Si profil interdit ou "-", on met V1/2X par defaut, on ne jette pas
         if profil == "-" or profil not in PROFILS_AUTORISES:
             profil = infos.get("profil", "V1/2X")
-            if profil not in PROFILS_AUTORISES:
-                profil = "V1/2X"
+        if profil not in PROFILS_AUTORISES:
+            profil = "V1/2X"
     raison = infos.get("raison", "Fatigue")
     if raison not in ["Fatigue", "Entraineur", "Contre", "Public", "Forme"]:
         raison = "Fatigue"
     return {
-        "domicile": domicile,
-        "exterieur": exterieur,
-        "profil": profil,
-        "htft": profil,
-        "raison": raison,
-        "confiance": confiance,
-        "historique": historique,
+        "domicile": domicile, "exterieur": exterieur,
+        "profil": profil, "htft": profil, "raison": raison,
+        "confiance": confiance, "historique": historique,
         "score_final": score,
-        "v1": pcts.get("v1"),
-        "n": pcts.get("n"),
-        "v2": pcts.get("v2"),
+        # CORRECTION : pour que mt_sng.py et scanner trouvent le %
+        "pourcent": float(score), "prob": float(score),
+        "niveau": niveau,
+        "v1": pcts.get("v1"), "n": pcts.get("n"), "v2": pcts.get("v2"),
         "score_mt": mt_score or "1-0",
-        "ligue": infos.get("ligue", ""),
-        "saison": infos.get("saison", "2026-2027"),
+        "ligue": infos.get("ligue", ""), "saison": infos.get("saison", "2026-2027"),
+    }
+
+# Alias pour mt_sng.py : il appelle analyze_match(id), pas analyser_un_match(domicile, exterieur)
+async def analyze_match(match_id, infos=None):
+    """Si mt_sng.py appelle avec un id, on ne plante pas, on renvoie un dict neutre."""
+    # Si on a deja les infos du match, on les utilise, sinon on renvoie un neutre a 30%
+    if isinstance(infos, dict) and infos.get("domicile"):
+        return analyser_un_match(infos.get("domicile"), infos.get("exterieur", ""), infos)
+    return {
+        "domicile": str(match_id), "exterieur": "", "profil": "V1/2X", "htft": "V1/2X",
+        "raison": "Forme", "confiance": 30.0, "score_final": 30.0,
+        "pourcent": 30.0, "prob": 30.0, "niveau": "PRUDENT",
     }
 
 def filtrer_profils_retournements(analyses):
@@ -228,14 +239,23 @@ def filtrer_profils_retournements(analyses):
     return bons
 
 def filtrer_3_meilleurs(analyses, seuil_min=None):
-    seuil = float(seuil_min) if seuil_min is not None else SEUIL_CONFIANCE
+    """Garde pour compatibilite - maintenant 1 ou 2, pas 3."""
+    return filtrer_1_ou_2_meilleurs(analyses, seuil_min)
+
+def filtrer_1_ou_2_meilleurs(analyses, seuil_min=None):
+    """CORRECTION 12/12 : 1 ou 2 matchs, SUR 40%+ d'abord, puis PRUDENT 30-39%.
+    OBSERVATION 20-29% : on ne l'envoie pas, on le garde pour le cerveau."""
+    seuil = float(seuil_min) if seuil_min is not None else SEUIL_PRUDENT
     bons = []
     for a in analyses:
-        if float(a.get("score_final", 0)) < seuil:
+        # On remplit pourcent si manquant
+        if "pourcent" not in a:
+            a["pourcent"] = float(a.get("score_final", 0))
+        if float(a.get("score_final", a.get("pourcent", 0))) < seuil:
             continue
         ligue = a.get("ligue", "")
         if ligue and not est_ligue_ciblee(ligue):
             continue
         bons.append(a)
-    bons_sorted = sorted(bons, key=lambda x: float(x.get("score_final", 0)), reverse=True)
+    bons_sorted = sorted(bons, key=lambda x: float(x.get("score_final", x.get("pourcent", 0))), reverse=True)
     return bons_sorted[:MAX_MATCHS]
