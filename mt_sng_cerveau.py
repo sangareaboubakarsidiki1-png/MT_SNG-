@@ -1,78 +1,96 @@
-# mt_sng_cerveau.py - CERVEAU - VERSION FINALE - LE BOT FAIT DU BON BOULOT
-# DECISION : Scanner trouve, Analyzer (Python) decide le %, LLM donne la raison, Coupon dessine
-# On ne laisse plus le LLM dire 22% et tuer tous les matchs
+# mt_sng_cerveau.py - CERVEAU - VERSION 3 NIVEAUX
+# 1. SUR Avec donnees - Clair, mise normale
+# 2. PRUDENT Avec donnees - Match doute entre 2 opposes, mise / 2
+# 3. PRUDENT Sans donnees - Pas de preuve, mise / 2, on ecrit Sans donnees
 import os
 
-def generer_coupons_et_images(memoire=None, seuil_min=40):
+def _est_doute(res, score):
+    """Match doute = les 2 equipes sont proches, ou score 40-45% limite."""
+    # Si score est 40-44%, c'est limite, c'est doute
+    if 40 <= score <= 44:
+        return True
+    # Si le juge dit que c'est serre, on regarde la confiance
+    # Dans analyzer, confiance proche de 50 = doute
+    conf = float(res.get("confiance", 50))
+    if 45 <= conf <= 55:
+        return True
+    return False
+
+def generer_coupons_et_images(memoire=None, seuil_min=30):
     coupons = []
     images = []
     try:
-        # --- 1. SCANNER : Trouve les vrais matchs du jour ---
-        matchs = []
-        try:
-            from scanner import scanner_matchs_du_jour
-            vrais_matchs = scanner_matchs_du_jour()
-            print(f"[cerveau] Scanner a trouve : {len(vrais_matchs)} matchs", flush=True)
-            for m in vrais_matchs:
-                dom = m.get("domicile", "")
-                ext = m.get("exterieur", "")
-                ligue = m.get("ligue", "")
-                if dom and ext:
-                    matchs.append({"domicile": dom, "exterieur": ext, "ligue": ligue})
-        except Exception as e:
-            print(f"[cerveau] Scanner erreur : {e}", flush=True)
-        # Secours si scanner = 0 : on prend les matchs de tes equipes
-        if not matchs:
-            print("[cerveau] Scanner = 0, secours avec tes equipes", flush=True)
-            matchs = [
-                {"domicile": "Stade d'Abidjan", "exterieur": "AFAD", "ligue": "Ligue 1 Cote d'Ivoire"},
-                {"domicile": "Arsenal", "exterieur": "Manchester United", "ligue": "Premier League"},
-                {"domicile": "Atalanta", "exterieur": "Napoli", "ligue": "Serie A"},
-            ]
-        # --- 2. ANALYZER (PYTHON) : C'est LUI qui decide le %, pas le LLM ---
+        from scanner import scanner_matchs_du_jour
+        matchs = scanner_matchs_du_jour()
+        print(f"[cerveau] Scanner a trouve : {len(matchs)} matchs", flush=True)
         try:
             from analyzer import analyser_un_match as analyser_python
         except Exception:
             analyser_python = None
-        # --- 3. On analyse chaque match ---
-        for m in matchs[:12]:  # 12 premiers max, pour ne pas etre trop lent
-            A = m["domicile"]
-            B = m["exterieur"]
+        for m in matchs[:12]:
+            A = m.get("domicile", "")
+            B = m.get("exterieur", "")
             ligue = m.get("ligue", "")
+            donnees_ok = m.get("donnees_ok", False)
+            source = m.get("source", "AUCUNE")
+            if not A or not B:
+                continue
             try:
-                # On calcule avec Python, pas avec le LLM
                 if analyser_python:
-                    # Infos de base pour Python : on met forme neutre, historique 50
                     infos = {"ligue": ligue, "retournements": 0, "total_matchs": 0, "raison": "Forme"}
                     res = analyser_python(A, B, infos, memoire)
                 else:
-                    # Si analyzer plante, on met 35% PRUDENT, on ne jette pas
-                    res = {"domicile": A, "exterieur": B, "profil": "V1/2X", "raison": "Forme", "score_final": 35.0, "pourcent": 35.0, "niveau": "PRUDENT", "ligue": ligue}
+                    res = {"domicile": A, "exterieur": B, "profil": "V1/2X", "raison": "Forme", "pourcent": 35.0, "confiance": 50.0}
                 pourcent = float(res.get("pourcent", res.get("score_final", 0)))
-                # --- 4. On enrichit la raison avec le LLM, mais on ne le laisse pas changer le % ---
-                # Si Python dit 30%+, on garde, meme si LLM dirait 22%
-                if pourcent >= seuil_min:
-                    res["score_final"] = pourcent
-                    if pourcent >= 40:
-                        res["niveau"] = "SUR"
-                    else:
+                res["domicile"] = A
+                res["exterieur"] = B
+                res["ligue"] = ligue
+                res["source"] = source
+                res["donnees_ok"] = donnees_ok
+                res["score_final"] = pourcent
+                # --- 3 NIVEAUX ---
+                if not donnees_ok:
+                    # 3. PRUDENT Sans donnees - On n'a pas de preuve, on force PRUDENT
+                    if pourcent >= 30:
                         res["niveau"] = "PRUDENT"
-                    res["ligue"] = ligue
+                        res["niveau_detail"] = "PRUDENT - Sans données - Mise / 2 - Ne joue pas gros"
+                        coupons.append(res)
+                        print(f"[cerveau] GARDE PRUDENT SANS DONNEES : {A} vs {B} = {pourcent}% - Source {source}", flush=True)
+                    else:
+                        print(f"[cerveau] Jette Sans donnees : {A} vs {B} = {pourcent}% < 30%", flush=True)
+                    continue
+                # Avec donnees
+                if pourcent >= 40:
+                    doute = _est_doute(res, pourcent)
+                    if doute:
+                        # 2. PRUDENT Avec donnees - Match doute entre 2 opposes
+                        res["niveau"] = "PRUDENT"
+                        res["niveau_detail"] = "PRUDENT - Avec données - Match douté - Mise / 2"
+                        coupons.append(res)
+                        print(f"[cerveau] GARDE PRUDENT AVEC DONNEES (doute) : {A} vs {B} = {pourcent}%", flush=True)
+                    else:
+                        # 1. SUR Avec donnees - Clair
+                        res["niveau"] = "SUR"
+                        res["niveau_detail"] = "SUR - Avec données - Mise normale"
+                        coupons.append(res)
+                        print(f"[cerveau] GARDE SUR AVEC DONNEES : {A} vs {B} = {pourcent}%", flush=True)
+                elif pourcent >= 30:
+                    # 2. PRUDENT Avec donnees - 30-39%
+                    res["niveau"] = "PRUDENT"
+                    res["niveau_detail"] = "PRUDENT - Avec données - Mise / 2"
                     coupons.append(res)
-                    print(f"[cerveau] GARDE : {A} vs {B} = {pourcent}% - {res['niveau']}", flush=True)
+                    print(f"[cerveau] GARDE PRUDENT AVEC DONNEES : {A} vs {B} = {pourcent}%", flush=True)
                 else:
-                    print(f"[cerveau] Jette : {A} vs {B} = {pourcent}% < {seuil_min}%", flush=True)
+                    print(f"[cerveau] Jette : {A} vs {B} = {pourcent}% < 30%", flush=True)
             except Exception as e:
                 print(f"[cerveau] Erreur match {A} vs {B} : {e}", flush=True)
                 continue
-        # --- 5. COUPON : On dessine les images ---
         if coupons:
             try:
                 from coupon import creer_images_pour_coupons
                 images = creer_images_pour_coupons(coupons)
-                print(f"[cerveau] Images creees : {len(images)}", flush=True)
             except Exception as e:
-                print(f"[cerveau] Erreur images, on envoie texte seul : {e}", flush=True)
+                print(f"[cerveau] Erreur images : {e}", flush=True)
                 images = [None] * len(coupons)
     except Exception as e:
         print(f"[cerveau] Erreur generer_coupons : {e}", flush=True)
