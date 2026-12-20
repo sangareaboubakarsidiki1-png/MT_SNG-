@@ -1,4 +1,4 @@
-# mt_sng_cerveau.py - CERVEAU - VERSION CORRIGEE POUR main.py
+# mt_sng_cerveau.py - CERVEAU - VERSION CORRIGEE POUR main.py + IMAGES
 import os
 
 def generer_coupons_et_images(memoire=None, seuil_min=40):
@@ -24,6 +24,15 @@ def generer_coupons_et_images(memoire=None, seuil_min=40):
             except Exception as e:
                 print(f"[cerveau] Erreur match {A} vs {B} : {e}", flush=True)
                 continue
+        # --- FIN QUI MANQUAIT : On cree les images avec coupon.py ---
+        if coupons:
+            try:
+                from coupon import creer_images_pour_coupons
+                images = creer_images_pour_coupons(coupons)
+                print(f"[cerveau] Images creees : {len(images)}", flush=True)
+            except Exception as e:
+                print(f"[cerveau] Erreur images, on envoie texte seul : {e}", flush=True)
+                images = [None] * len(coupons)
     except Exception as e:
         print(f"[cerveau] Erreur generer_coupons : {e}", flush=True)
     return coupons, images
