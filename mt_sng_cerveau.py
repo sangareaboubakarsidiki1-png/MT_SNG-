@@ -1,16 +1,10 @@
-# mt_sng_cerveau.py - CERVEAU - VERSION 3 NIVEAUX
-# 1. SUR Avec donnees - Clair, mise normale
-# 2. PRUDENT Avec donnees - Match doute entre 2 opposes, mise / 2
-# 3. PRUDENT Sans donnees - Pas de preuve, mise / 2, on ecrit Sans donnees
+# mt_sng_cerveau.py - CERVEAU - VERSION 24H + LIGUE SUR COUPON
+# REGLE : 1 ou 2 coupons max, pas 8. Ligue + Championnat sur le coupon.
 import os
 
 def _est_doute(res, score):
-    """Match doute = les 2 equipes sont proches, ou score 40-45% limite."""
-    # Si score est 40-44%, c'est limite, c'est doute
     if 40 <= score <= 44:
         return True
-    # Si le juge dit que c'est serre, on regarde la confiance
-    # Dans analyzer, confiance proche de 50 = doute
     conf = float(res.get("confiance", 50))
     if 45 <= conf <= 55:
         return True
@@ -22,15 +16,20 @@ def generer_coupons_et_images(memoire=None, seuil_min=30):
     try:
         from scanner import scanner_matchs_du_jour
         matchs = scanner_matchs_du_jour()
-        print(f"[cerveau] Scanner a trouve : {len(matchs)} matchs", flush=True)
+        print(f"[cerveau] Scanner 24h a trouve : {len(matchs)} matchs", flush=True)
         try:
             from analyzer import analyser_un_match as analyser_python
         except Exception:
             analyser_python = None
-        for m in matchs[:12]:
+        # On trie pour garder les 2 meilleurs, pas 8
+        resultats = []
+        for m in matchs[:4]:
             A = m.get("domicile", "")
             B = m.get("exterieur", "")
             ligue = m.get("ligue", "")
+            championnat = m.get("championnat", ligue)  # Ex: Angleterre - Premier League
+            date_match = m.get("date", "")
+            heure_match = m.get("heure", "")
             donnees_ok = m.get("donnees_ok", False)
             source = m.get("source", "AUCUNE")
             if not A or not B:
@@ -45,46 +44,43 @@ def generer_coupons_et_images(memoire=None, seuil_min=30):
                 res["domicile"] = A
                 res["exterieur"] = B
                 res["ligue"] = ligue
+                res["championnat"] = championnat  # <-- NOUVEAU : On met le championnat sur le coupon
+                res["date"] = date_match
+                res["heure"] = heure_match
                 res["source"] = source
                 res["donnees_ok"] = donnees_ok
                 res["score_final"] = pourcent
                 # --- 3 NIVEAUX ---
                 if not donnees_ok:
-                    # 3. PRUDENT Sans donnees - On n'a pas de preuve, on force PRUDENT
                     if pourcent >= 30:
                         res["niveau"] = "PRUDENT"
                         res["niveau_detail"] = "PRUDENT - Sans données - Mise / 2 - Ne joue pas gros"
-                        coupons.append(res)
-                        print(f"[cerveau] GARDE PRUDENT SANS DONNEES : {A} vs {B} = {pourcent}% - Source {source}", flush=True)
-                    else:
-                        print(f"[cerveau] Jette Sans donnees : {A} vs {B} = {pourcent}% < 30%", flush=True)
+                        resultats.append(res)
+                        print(f"[cerveau] PRUDENT SANS DONNEES : {A} vs {B} - {championnat} - {pourcent}%", flush=True)
                     continue
-                # Avec donnees
                 if pourcent >= 40:
                     doute = _est_doute(res, pourcent)
                     if doute:
-                        # 2. PRUDENT Avec donnees - Match doute entre 2 opposes
                         res["niveau"] = "PRUDENT"
                         res["niveau_detail"] = "PRUDENT - Avec données - Match douté - Mise / 2"
-                        coupons.append(res)
-                        print(f"[cerveau] GARDE PRUDENT AVEC DONNEES (doute) : {A} vs {B} = {pourcent}%", flush=True)
+                        resultats.append(res)
                     else:
-                        # 1. SUR Avec donnees - Clair
                         res["niveau"] = "SUR"
                         res["niveau_detail"] = "SUR - Avec données - Mise normale"
-                        coupons.append(res)
-                        print(f"[cerveau] GARDE SUR AVEC DONNEES : {A} vs {B} = {pourcent}%", flush=True)
+                        resultats.append(res)
                 elif pourcent >= 30:
-                    # 2. PRUDENT Avec donnees - 30-39%
                     res["niveau"] = "PRUDENT"
                     res["niveau_detail"] = "PRUDENT - Avec données - Mise / 2"
-                    coupons.append(res)
-                    print(f"[cerveau] GARDE PRUDENT AVEC DONNEES : {A} vs {B} = {pourcent}%", flush=True)
-                else:
-                    print(f"[cerveau] Jette : {A} vs {B} = {pourcent}% < 30%", flush=True)
+                    resultats.append(res)
             except Exception as e:
                 print(f"[cerveau] Erreur match {A} vs {B} : {e}", flush=True)
                 continue
+        # On garde les 2 meilleurs scores, pas 8
+        resultats = sorted(resultats, key=lambda x: x.get("score_final", 0), reverse=True)[:2]
+        coupons = resultats
+        print(f"[cerveau] Coupons finaux : {len(coupons)} / 2 max", flush=True)
+        for c in coupons:
+            print(f"[cerveau] Coupon : {c['domicile']} vs {c['exterieur']} - {c.get('championnat')} - {c['heure']} Abidjan - {c['score_final']}% - {c['niveau']}", flush=True)
         if coupons:
             try:
                 from coupon import creer_images_pour_coupons
@@ -115,8 +111,6 @@ def apprendre_22h_sync():
         reussite = round((vrai / total) * 100, 1) if total > 0 else 0
         memoire["stats"] = {"total": total, "vrai": vrai, "faux": faux, "reussite": reussite}
         sauvegarder_memoire(memoire)
-        print(f"[cerveau] Apprentissage 22:00 OK - Total: {total} Vrai: {vrai} Faux: {faux}", flush=True)
         return f"Apprentissage termine. Total: {total}, Vrai: {vrai}, Faux: {faux}"
     except Exception as e:
-        print(f"[cerveau] Erreur apprentissage : {e}", flush=True)
         return f"Erreur apprentissage : {e}"
