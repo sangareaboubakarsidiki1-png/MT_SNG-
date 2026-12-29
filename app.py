@@ -15,17 +15,9 @@ def health():
 
 def lancer_bot():
     try:
-        print("app.py: lancement main.py", flush=True)
+        print("app.py: lancement main.boucle()", flush=True)
         import main
-        if hasattr(main, "main"):
-            main.main()
-        elif hasattr(main, "demarrer"):
-            main.demarrer()
-        elif hasattr(main, "polling_secours"):
-            main.polling_secours()
-        else:
-            print("app.py: main.py importe, pas de fonction main() trouvee", flush=True)
-            print("Fonctions:", [x for x in dir(main) if not x.startswith("_")], flush=True)
+        main.boucle()
     except Exception as e:
         print(f"app.py ERREUR bot: {e}", flush=True)
         traceback.print_exc()
