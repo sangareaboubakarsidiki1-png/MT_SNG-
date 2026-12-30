@@ -101,18 +101,9 @@ def apprendre_22h():
 
 def apprendre_22h_sync():
     try:
-        from database import charger_memoire, sauvegarder_memoire
-        memoire = charger_memoire()
-        predictions = memoire.get("predictions", [])
-        vrai = sum(1 for p in predictions if p.get("resultat") == "Vrai")
-        faux = sum(1 for p in predictions if p.get("resultat") == "Faux")
-        attente = sum(1 for p in predictions if p.get("resultat") in (None, "En attente"))
-        decides = vrai + faux
-        reussite = round((vrai / decides) * 100, 1) if decides > 0 else 0
-        memoire["stats"] = {"total": decides, "vrai": vrai, "faux": faux,
-                            "en_attente": attente, "reussite": reussite}
-        sauvegarder_memoire(memoire)
-        return (f"Apprentissage termine.\nDecides: {decides} - Vrai: {vrai} - Faux: {faux}\n"
-                f"En attente: {attente}\nReussite: {reussite}%")
+        from mt_sng_apprentissage import apprendre_22h_sync as apprendre_professeur
+        return apprendre_professeur()
     except Exception as e:
+        print(f"[cerveau] Erreur apprentissage : {e}", flush=True)
+        traceback.print_exc()
         return f"Erreur apprentissage : {e}"
