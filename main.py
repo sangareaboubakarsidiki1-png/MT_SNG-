@@ -1,55 +1,76 @@
-# main.py - MT-SNG - VERSION FINALE - 07:00, 12:00, 18:00 + 22:00
-import os
-import time
-import datetime
-
+# main.py - MT-SNG - 07:00, 12:00, 18:00 + 22:00 Abidjan
+import os, time, datetime, json, urllib.request, urllib.error
 try:
     from zoneinfo import ZoneInfo
     FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
 except Exception:
     FUSEAU_ABIDJAN = None
 
-TOKEN = os.getenv("TELEGRAM_TOKEN", "")
-CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+HEURES_COUPONS = ["07:00", "12:00", "18:00"]
+
+def _maintenant():
+    return datetime.datetime.now(FUSEAU_ABIDJAN) if FUSEAU_ABIDJAN else datetime.datetime.now()
 
 def heure_abidjan_str():
-    if FUSEAU_ABIDJAN:
-        return datetime.datetime.now(FUSEAU_ABIDJAN).strftime("%H:%M")
-    return datetime.datetime.now().strftime("%H:%M")
+    return _maintenant().strftime("%H:%M")
 
 def date_abidjan_str():
-    # CORRECTION : Date Abidjan, pas UTC
-    if FUSEAU_ABIDJAN:
-        return datetime.datetime.now(FUSEAU_ABIDJAN).strftime("%Y-%m-%d")
-    return datetime.date.today().strftime("%Y-%m-%d")
+    return _maintenant().strftime("%Y-%m-%d")
+
+def _appel_telegram(methode, data=None, headers=None):
+    req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/{methode}",
+                                 data=data, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            print(f"[main] Telegram {methode} : {r.status}", flush=True)
+            return True
+    except urllib.error.HTTPError as e:
+        corps = e.read().decode("utf-8", "ignore")[:300]
+        print(f"[main] Telegram {methode} REFUSE {e.code} : {corps}", flush=True)
+        if e.code == 404:
+            print("[main] 404 = TOKEN invalide. Verifie TELEGRAM_TOKEN sur Render, sans espace, sans 'bot' devant.", flush=True)
+        if e.code == 400:
+            print("[main] 400 = souvent CHAT_ID faux, ou bot pas demarre dans le chat (/start).", flush=True)
+        return False
+    except Exception as e:
+        print(f"[main] Telegram {methode} erreur : {e}", flush=True)
+        return False
+
+def verifier_telegram():
+    print(f"[main] TOKEN present : {bool(TOKEN)} (longueur {len(TOKEN)}), CHAT_ID present : {bool(CHAT_ID)}", flush=True)
+    if not TOKEN or not CHAT_ID:
+        print("[main] MANQUANT sur Render : TELEGRAM_TOKEN et/ou TELEGRAM_CHAT_ID", flush=True)
+        return False
+    return _appel_telegram("getMe")
 
 def envoyer_telegram(texte, image=None):
-    try:
-        import urllib.request, json
-        if image and os.path.exists(image):
-            import uuid
-            boundary = uuid.uuid4().hex
-            with open(image, "rb") as f:
-                data_img = f.read()
-            body = b""
-            body += f"--{boundary}\r\n".encode()
-            body += f'Content-Disposition: form-data; name="chat_id"\r\n\r\n{CHAT_ID}\r\n'.encode()
-            body += f"--{boundary}\r\n".encode()
-            body += f'Content-Disposition: form-data; name="photo"; filename="coupon.png"\r\nContent-Type: image/png\r\n\r\n'.encode()
-            body += data_img + b"\r\n"
-            body += f"--{boundary}\r\n".encode()
-            body += f'Content-Disposition: form-data; name="caption"\r\n\r\n{texte}\r\n'.encode()
-            body += f"--{boundary}--\r\n".encode()
-            req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                print(f"[main] Telegram photo : {r.status}", flush=True)
-            return
-        data = json.dumps({"chat_id": CHAT_ID, "text": texte}).encode("utf-8")
-        req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=data, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            print(f"[main] Telegram texte : {r.status}", flush=True)
-    except Exception as e:
-        print(f"[main] Erreur Telegram : {e}", flush=True)
+    if not TOKEN or not CHAT_ID:
+        print("[main] Envoi impossible, TOKEN/CHAT_ID manquant", flush=True)
+        return False
+    if image and os.path.exists(image):
+        import uuid
+        boundary = uuid.uuid4().hex
+        with open(image, "rb") as f:
+            data_img = f.read()
+        legende = texte[:1000]
+        body = b""
+        body += f"--{boundary}\r\n".encode()
+        body += f'Content-Disposition: form-data; name="chat_id"\r\n\r\n{CHAT_ID}\r\n'.encode()
+        body += f"--{boundary}\r\n".encode()
+        body += f'Content-Disposition: form-data; name="photo"; filename="coupon.png"\r\nContent-Type: image/png\r\n\r\n'.encode()
+        body += data_img + b"\r\n"
+        body += f"--{boundary}\r\n".encode()
+        body += 'Content-Disposition: form-data; name="caption"\r\n\r\n'.encode()
+        body += legende.encode("utf-8") + b"\r\n"
+        body += f"--{boundary}--\r\n".encode()
+        if _appel_telegram("sendPhoto", data=body,
+                           headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}):
+            return True
+        print("[main] Photo refusee, je renvoie en texte", flush=True)
+    data = json.dumps({"chat_id": CHAT_ID, "text": texte[:4000]}).encode("utf-8")
+    return _appel_telegram("sendMessage", data=data, headers={"Content-Type": "application/json"})
 
 def envoyer_coupons(heure):
     try:
@@ -58,46 +79,75 @@ def envoyer_coupons(heure):
         memoire = charger_memoire()
         coupons, images = generer_coupons_et_images(memoire, seuil_min=30)
         if not coupons:
-            envoyer_telegram(f"⚽ MT-SNG {heure}\n\nAucun match dans les 24h, avec nos profils et seuil 30%+.\nOn ne force pas, on attend le prochain.\n\nMT-SNG - Il se souvient, il n'oublie jamais")
+            envoyer_telegram(f"MT-SNG {heure}\n\nAucun match dans les 24h au seuil 30%+.\n"
+                             "On ne force pas, on attend le prochain.\n\n"
+                             "MT-SNG - Il se souvient, il n'oublie jamais")
             return
         preds = memoire.get("predictions", [])
+        deja = {(p.get("domicile"), p.get("exterieur"), p.get("date"), p.get("profil"))
+                for p in preds}
         for idx, c in enumerate(coupons):
-            texte = f"⚽ MT-SNG - Coupon {idx+1}/{len(coupons)} - {heure} - {c.get('niveau','PRUDENT')} - Mise / 2 - Joue petit\n\n🏟️ {c.get('domicile')} vs {c.get('exterieur')}\n🏆 Championnat : {c.get('championnat','')}\n📅 Date : {c.get('date','')} - 🕗 Heure : {c.get('heure','')} Abidjan\n🎯 Profil : {c.get('profil','')} - Retournement\n📊 Score : {c.get('score_final',0)}% - {c.get('niveau','')}\n📊 V1 {c.get('pct_V1',0)}% - N {c.get('pct_N',0)}% - V2 {c.get('pct_V2',0)}%\n🧠 Raison : {c.get('raison','')}\n📝 Détail : {c.get('niveau_detail','')}\n\nMT-SNG - Il se souvient, il n'oublie jamais"
+            texte = (f"MT-SNG - Coupon {idx+1}/{len(coupons)} - {heure} - {c.get('niveau','PRUDENT')}\n\n"
+                     f"{c.get('domicile')} vs {c.get('exterieur')}\n"
+                     f"Championnat : {c.get('championnat','')}\n"
+                     f"Date : {c.get('date','')} - Heure : {c.get('heure','')} Abidjan\n"
+                     f"Profil : {c.get('profil','')} - Retournement\n"
+                     f"Indice : {c.get('score_final',0)}% - {c.get('niveau','')}\n"
+                     f"V1 {c.get('pct_V1',0)}% - N {c.get('pct_N',0)}% - V2 {c.get('pct_V2',0)}%\n"
+                     f"Raison : {c.get('raison','')}\n"
+                     f"Detail : {c.get('niveau_detail','')}\n\n"
+                     "MT-SNG - Il se souvient, il n'oublie jamais")
             img = images[idx] if idx < len(images) else None
             envoyer_telegram(texte, image=img)
-            preds.append({"domicile": c.get("domicile"), "exterieur": c.get("exterieur"), "profil": c.get("profil"), "resultat": None, "date": c.get("date")})
+            cle = (c.get("domicile"), c.get("exterieur"), c.get("date"), c.get("profil"))
+            if cle not in deja:
+                preds.append({"date": c.get("date"), "heure": c.get("heure"),
+                              "domicile": c.get("domicile"), "exterieur": c.get("exterieur"),
+                              "championnat": c.get("championnat", ""), "profil": c.get("profil"),
+                              "raison": c.get("raison", ""), "niveau": c.get("niveau", ""),
+                              "pourcent": c.get("score_final", 0), "prob": c.get("score_final", 0),
+                              "confiance": c.get("confiance", c.get("score_final", 0)),
+                              "score_final": c.get("score_final", 0), "resultat": "En attente"})
+                deja.add(cle)
+            else:
+                print(f"[main] Prediction deja enregistree, pas de doublon : {cle}", flush=True)
         memoire["predictions"] = preds
         sauvegarder_memoire(memoire)
     except Exception as e:
+        import traceback
         print(f"[main] Erreur envoyer_coupons : {e}", flush=True)
+        traceback.print_exc()
 
 def boucle():
-    print(f"[MT-SNG] MT-SNG demarre - Il se souvient, il n'oublie jamais", flush=True)
-    print(f"[MT-SNG] Heures coupons : ['07:00', '12:00', '18:00'] - Apprentissage : 22:00 - Heure Abidjan", flush=True)
-    envoyer_telegram("✅ MT-SNG en ligne\n\nJe suis pret.\n07:00, 12:00, 18:00 = Coupons\n22:00 = J'apprends, Vrai / Faux, fin\n\nMT-SNG - Il se souvient, il n'oublie jamais")
+    print("[MT-SNG] Demarre - Il se souvient, il n'oublie jamais", flush=True)
+    print(f"[MT-SNG] Coupons {HEURES_COUPONS} - Apprentissage 22:00 - Abidjan, il est {heure_abidjan_str()}", flush=True)
+    if verifier_telegram():
+        envoyer_telegram("MT-SNG en ligne\n\nJe suis pret.\n07:00, 12:00, 18:00 = Coupons\n"
+                         "22:00 = J'apprends, Vrai / Faux\n\nMT-SNG - Il se souvient, il n'oublie jamais")
     deja_fait = set()
     while True:
         try:
-            h = heure_abidjan_str()
-            auj = date_abidjan_str()
+            h, auj = heure_abidjan_str(), date_abidjan_str()
             cle = f"{auj}-{h}"
-            if h in ["07:00", "12:00", "18:00"] and cle not in deja_fait:
+            if h in HEURES_COUPONS and cle not in deja_fait:
+                deja_fait.add(cle)
                 print(f"[main] Coupons {h}", flush=True)
                 envoyer_coupons(h)
-                deja_fait.add(cle)
             if h == "22:00" and cle not in deja_fait:
-                print(f"[main] Apprentissage 22:00", flush=True)
+                deja_fait.add(cle)
+                print("[main] Apprentissage 22:00", flush=True)
                 try:
                     from mt_sng_cerveau import apprendre_22h
                     msg = apprendre_22h()
-                    envoyer_telegram(f"📚 MT-SNG 22:00 - Apprentissage\n\n{msg}\n\nMT-SNG - Il se souvient, il n'oublie jamais")
+                    envoyer_telegram(f"MT-SNG 22:00 - Apprentissage\n\n{msg}\n\n"
+                                     "MT-SNG - Il se souvient, il n'oublie jamais")
                 except Exception as e:
                     print(f"[main] Erreur apprentissage : {e}", flush=True)
-                deja_fait.add(cle)
-            time.sleep(60)
+            deja_fait = {c for c in deja_fait if c.startswith(auj)}
+            time.sleep(20)
         except Exception as e:
             print(f"[main] Erreur boucle : {e}", flush=True)
-            time.sleep(60)
+            time.sleep(20)
 
 if __name__ == "__main__":
     boucle()
