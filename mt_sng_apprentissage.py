@@ -1,171 +1,176 @@
-# ======================================================
-# mt_sng_apprentissage.py - MT-SNG - 240 lignes
-# Role : Le professeur, il apprend dans les donnees, a 22:00
-# Regle : 200 a 300 lignes max, sinon on refait
-# TES CHOIX :
-# 1. Il regarde les 10 dernieres predictions
-# 2. Il apprend par raison ET par equipe, les 2
-# 3. 3 fois de suite = il apprend, 1 fois = accident
-# 4. Il ecrit ses corrections, pour que tu puisses voir
-# 5. Il apprend dans les donnees, dans mt_sng_memoire.json
-# CORRECTION 12/12 : On garde le fichier, on ajoute apprendre_22h() pour mt_sng_cerveau.py
-# - SUR 40%+ / PRUDENT 30-39% / OBSERVATION 20-29% en silence
-# ======================================================
-# Sommaire :
-# 1. Config
-# 2. verifier_resultats_du_jour - A 22:00, il verifie
-# 3. apprendre_par_raison
-# 4. apprendre_par_equipe
-# 5. apprendre - Fonction principale, a 22:00
-# ======================================================
+# mt_sng_apprentissage.py - MT-SNG - Le professeur, 22:00
 import datetime
-
-# --- Heure Abidjan ---
 try:
     from zoneinfo import ZoneInfo
     FUSEAU_ABIDJAN = ZoneInfo("Africa/Abidjan")
 except Exception:
     FUSEAU_ABIDJAN = None
 
-def get_aujourd_hui():
-    if FUSEAU_ABIDJAN:
-        return datetime.datetime.now(FUSEAU_ABIDJAN).strftime("%Y-%m-%d")
-    return datetime.date.today().strftime("%Y-%m-%d")
-
-DERNIERES = 10
+DERNIERES = 30
 SEUIL_ERREURS = 3
-POIDS_DEPART = {
-    "Fatigue": 6,
-    "Entraineur": 4,
-    "Contre": 4,
-    "Public": 4,
-    "Forme": 4,
-}
+
+def _signe(score_dom, score_ext):
+    if score_dom > score_ext:
+        return "V1"
+    if score_dom < score_ext:
+        return "V2"
+    return "X"
+
+def profil_reel(res):
+    """res = scanner.chercher_resultat() -> 'V1/V2', 'X/V1', etc. ou None."""
+    if not res:
+        return None
+    if None in (res.get("mi_temps_domicile"), res.get("mi_temps_exterieur"),
+                res.get("score_domicile"), res.get("score_exterieur")):
+        return None
+    ht = _signe(res["mi_temps_domicile"], res["mi_temps_exterieur"])
+    ft = _signe(res["score_domicile"], res["score_exterieur"])
+    return f"{ht}/{ft}"
+
+def prediction_vraie(profil_predit, profil_vrai):
+    if not profil_predit or not profil_vrai or "/" not in profil_predit:
+        return False
+    ht_p, ft_p = profil_predit.strip().upper().split("/", 1)
+    ht_v, ft_v = profil_vrai.strip().upper().split("/", 1)
+    if ht_p != ht_v:
+        return False
+    if ft_p == "2X":
+        return ft_v in ("X", "V2")
+    if ft_p == "1X":
+        return ft_v in ("V1", "X")
+    return ft_p == ft_v
 
 def verifier_resultats_du_jour(vrais_resultats=None):
-    """A 22:00, il verifie si ce qu'il a dit le matin etait vrai ou faux."""
-    if not vrais_resultats:
-        return {"verifies": 0, "vrai": 0, "faux": 0}
-    try:
-        from database import enregistrer_resultat
-    except Exception as e:
-        print(f"[apprentissage] Erreur database : {e}", flush=True)
-        return {"verifies": 0, "vrai": 0, "faux": 0}
-    vrai = 0
-    faux = 0
-    for r in vrais_resultats:
-        domicile = r.get("domicile", "-")
-        exterieur = r.get("exterieur", "-")
-        vrai_profil = r.get("vrai_profil", r.get("profil", "-"))
-        vrai_score = r.get("vrai_score", r.get("score", ""))
-        est_vrai = enregistrer_resultat(domicile, exterieur, vrai_profil, vrai_score)
+    """Sans argument : va chercher les scores tout seul sur ESPN."""
+    from database import charger_memoire, sauvegarder_memoire, heure_abidjan_str
+    memoire = charger_memoire()
+    verifies = vrai = faux = attente = 0
+
+    if vrais_resultats:
+        a_verifier = vrais_resultats
+    else:
+        a_verifier = [p for p in memoire.get("predictions", [])
+                      if p.get("resultat") in (None, "En attente")][-DERNIERES:]
+
+    for p in a_verifier:
+        domicile, exterieur = p.get("domicile", "-"), p.get("exterieur", "-")
+        if vrais_resultats:
+            vrai_profil = p.get("vrai_profil", p.get("profil", "-"))
+            vrai_score = p.get("vrai_score", p.get("score", ""))
+            cible = next((x for x in reversed(memoire["predictions"])
+                          if x.get("domicile") == domicile and x.get("exterieur") == exterieur
+                          and x.get("resultat") in (None, "En attente")), None)
+        else:
+            cible = p
+            try:
+                from scanner import chercher_resultat
+                res = chercher_resultat(domicile, exterieur, str(p.get("date", ""))[:10])
+            except Exception as e:
+                print(f"[apprentissage] Scanner bug {domicile} vs {exterieur} : {e}", flush=True)
+                res = None
+            vrai_profil = profil_reel(res)
+            if not vrai_profil:
+                attente += 1
+                continue
+            vrai_score = (f"MT {res['mi_temps_domicile']}-{res['mi_temps_exterieur']} "
+                          f"/ FT {res['score_domicile']}-{res['score_exterieur']}")
+        if not cible:
+            continue
+        est_vrai = prediction_vraie(cible.get("profil", ""), vrai_profil)
+        cible["resultat"] = "Vrai" if est_vrai else "Faux"
+        cible["vrai_profil"] = vrai_profil
+        cible["vrai_score"] = vrai_score
+        cible["date_resultat"] = heure_abidjan_str()
+        memoire.setdefault("resultats", []).append({
+            "date": heure_abidjan_str(), "domicile": domicile, "exterieur": exterieur,
+            "predit": cible.get("profil", "-"), "vrai": vrai_profil,
+            "resultat": cible["resultat"], "raison": cible.get("raison", "-"),
+            "niveau": cible.get("niveau", "-"), "pourcent": cible.get("pourcent", 0)})
+        for equipe in (domicile, exterieur):
+            stats_eq = memoire.setdefault("equipes_suivies", {}).setdefault(
+                equipe, {"retournements": 0, "total_matchs": 0})
+            stats_eq["total_matchs"] += 1
+            if est_vrai:
+                stats_eq["retournements"] += 1
+        verifies += 1
         if est_vrai:
             vrai += 1
         else:
             faux += 1
-    print(f"[apprentissage] Verifies : {len(vrais_resultats)}, Vrai : {vrai}, Faux : {faux}", flush=True)
-    return {"verifies": len(vrais_resultats), "vrai": vrai, "faux": faux}
+        print(f"[apprentissage] {domicile} vs {exterieur} : predit {cible.get('profil')} "
+              f"reel {vrai_profil} ({vrai_score}) = {cible['resultat']}", flush=True)
+
+    predictions = memoire.get("predictions", [])
+    total_vrai = sum(1 for x in predictions if x.get("resultat") == "Vrai")
+    total_faux = sum(1 for x in predictions if x.get("resultat") == "Faux")
+    decides = total_vrai + total_faux
+    memoire["stats"] = {"total": decides, "vrai": total_vrai, "faux": total_faux,
+                        "en_attente": sum(1 for x in predictions if x.get("resultat") in (None, "En attente")),
+                        "reussite": round(total_vrai / decides * 100, 1) if decides else 0}
+    sauvegarder_memoire(memoire)
+    return {"verifies": verifies, "vrai": vrai, "faux": faux, "en_attente": attente}
 
 def apprendre_par_raison(memoire):
-    """Il apprend par raison, dans les donnees."""
     resultats = memoire.get("resultats", [])[-DERNIERES:]
-    if not resultats:
-        return []
-    corrections = []
-    erreurs_par_raison = {}
-    total_par_raison = {}
+    corrections, erreurs, totaux = [], {}, {}
     for r in resultats:
-        raison = r.get("raison", "Fatigue")
-        total_par_raison[raison] = total_par_raison.get(raison, 0) + 1
+        raison = str(r.get("raison", "Fatigue"))[:40]
+        totaux[raison] = totaux.get(raison, 0) + 1
         if r.get("resultat") == "Faux":
-            erreurs_par_raison[raison] = erreurs_par_raison.get(raison, 0) + 1
-    for raison, nb_erreurs in erreurs_par_raison.items():
-        total = total_par_raison.get(raison, 0)
-        if nb_erreurs >= SEUIL_ERREURS and total >= SEUIL_ERREURS:
-            texte = f"{raison} : Je me suis trompe {nb_erreurs} fois sur {total} matchs, je baisse le poids"
-            corrections.append(texte)
-            print(f"[apprentissage] {texte}", flush=True)
-    for raison, total in total_par_raison.items():
-        erreurs = erreurs_par_raison.get(raison, 0)
-        if total >= SEUIL_ERREURS and erreurs == 0:
-            texte = f"{raison} : J'ai dit vrai {total} fois sur {total}, je monte le poids"
-            corrections.append(texte)
-            print(f"[apprentissage] {texte}", flush=True)
+            erreurs[raison] = erreurs.get(raison, 0) + 1
+    for raison, total in totaux.items():
+        nb = erreurs.get(raison, 0)
+        if total >= SEUIL_ERREURS and nb >= SEUIL_ERREURS:
+            corrections.append(f"{raison} : trompe {nb} fois sur {total}, je baisse le poids")
+        elif total >= SEUIL_ERREURS and nb == 0:
+            corrections.append(f"{raison} : vrai {total} fois sur {total}, je monte le poids")
     return corrections
 
 def apprendre_par_equipe(memoire):
-    """Il apprend par equipe, dans les donnees."""
-    equipes = memoire.get("equipes_suivies", {})
-    if not equipes:
-        return []
     corrections = []
-    for equipe, data in equipes.items():
-        ret = int(data.get("retournements", 0))
-        tot = int(data.get("total_matchs", 0))
+    for equipe, data in memoire.get("equipes_suivies", {}).items():
+        ret, tot = int(data.get("retournements", 0)), int(data.get("total_matchs", 0))
         if tot < SEUIL_ERREURS:
             continue
-        if tot >= SEUIL_ERREURS and ret == 0:
-            texte = f"{equipe} : 0 retournement sur {tot} matchs, on ne lui fait plus confiance pour un retournement"
-            corrections.append(texte)
-            print(f"[apprentissage] {texte}", flush=True)
-        if tot >= SEUIL_ERREURS and ret == tot:
-            texte = f"{equipe} : {ret} retournements sur {tot} matchs, on la suit de pres, c'est une equipe a retournement"
-            corrections.append(texte)
-            print(f"[apprentissage] {texte}", flush=True)
+        if ret == 0:
+            corrections.append(f"{equipe} : 0 retournement sur {tot} matchs, confiance baisse")
+        elif ret == tot:
+            corrections.append(f"{equipe} : {ret} retournements sur {tot} matchs, a suivre de pres")
     return corrections
 
 def apprendre(vrais_resultats=None):
-    """Fonction principale, appelee a 22:00."""
-    if vrais_resultats:
-        verifier_resultats_du_jour(vrais_resultats)
-    try:
-        from database import charger_memoire, sauvegarder_memoire
-    except Exception as e:
-        print(f"[apprentissage] Erreur database : {e}", flush=True)
-        return {"corrections": [], "stats": {}}
+    bilan = verifier_resultats_du_jour(vrais_resultats)
+    from database import charger_memoire, sauvegarder_memoire, heure_abidjan_str
     memoire = charger_memoire()
-    corrections_raison = apprendre_par_raison(memoire)
-    corrections_equipe = apprendre_par_equipe(memoire)
-    toutes_corrections = corrections_raison + corrections_equipe
-    for c in toutes_corrections:
-        if c not in memoire.get("corrections", []):
-            memoire["corrections"].append(c)
+    corrections = apprendre_par_raison(memoire) + apprendre_par_equipe(memoire)
+    existantes = {c.get("description") if isinstance(c, dict) else str(c)
+                  for c in memoire.get("corrections", [])}
+    for texte in corrections:
+        if texte not in existantes:
+            memoire.setdefault("corrections", []).append(
+                {"date": heure_abidjan_str(), "description": texte})
     sauvegarder_memoire(memoire)
-    try:
-        from database import get_stats
-        stats = get_stats()
-    except Exception:
-        stats = {}
-    print(f"[apprentissage] Apprentissage fini : {len(toutes_corrections)} corrections, Stats : {stats}", flush=True)
-    return {"corrections": toutes_corrections, "stats": stats}
+    return {"corrections": corrections, "stats": memoire.get("stats", {}), "bilan": bilan}
 
-def apprendre_tous_les_resultats(vrais_resultats=None):
-    """Fonction appelee par main.py a 22:00. Elle retourne un texte pour Telegram."""
-    res = apprendre(vrais_resultats=vrais_resultats)
-    corrections = res.get("corrections", [])
-    stats = res.get("stats", {})
-    if not corrections:
-        return "Aucune nouvelle correction ce soir. On continue avec les memes poids.\nJ'ai regarde les 10 dernieres predictions."
-    lignes = []
-    for c in corrections:
-        lignes.append(f"• {c}")
-    texte = "\n".join(lignes)
-    return f"Corrections apprises ce soir ({len(corrections)}) :\n{texte}"
-
-# CORRECTION 12/12 : C'est cette fonction que mt_sng_cerveau.py et main.py cherchent a 22:00
-async def apprendre_22h(vrais_resultats=None):
-    """Alias async pour mt_sng_cerveau.py, pour ne pas planter a 22:00."""
+def apprendre_22h_sync(vrais_resultats=None):
     try:
-        texte = apprendre_tous_les_resultats(vrais_resultats=vrais_resultats)
-        from database import get_stats
-        stats = get_stats()
-        return f"{texte}\n\nStats : {stats.get('total', 0)} matchs, {stats.get('vrai', 0)} Vrai, {stats.get('faux', 0)} Faux, reussite {stats.get('reussite', 0)}%."
+        res = apprendre(vrais_resultats)
+        bilan, stats, corrections = res["bilan"], res["stats"], res["corrections"]
+        lignes = [f"Apprentissage 22h termine.",
+                  f"Verifies ce soir : {bilan['verifies']} ({bilan['vrai']} Vrai, {bilan['faux']} Faux)",
+                  f"Encore en attente : {bilan['en_attente']}",
+                  f"Total : {stats.get('total',0)} decides, reussite {stats.get('reussite',0)}%"]
+        if corrections:
+            lignes.append("Corrections :")
+            lignes += [f"- {c}" for c in corrections]
+        else:
+            lignes.append("Aucune nouvelle correction ce soir.")
+        return "\n".join(lignes)
     except Exception as e:
         return f"Erreur apprentissage 22h : {e}"
 
-def apprendre_22h_sync(vrais_resultats=None):
-    import asyncio
-    try:
-        return asyncio.run(apprendre_22h(vrais_resultats=vrais_resultats))
-    except Exception as e:
-        return f"Erreur : {e}"
+def apprendre_22h(vrais_resultats=None):
+    return apprendre_22h_sync(vrais_resultats)
+
+def apprendre_tous_les_resultats(vrais_resultats=None):
+    return apprendre_22h_sync(vrais_resultats)
