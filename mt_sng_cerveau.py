@@ -1,4 +1,4 @@
-# mt_sng_cerveau.py - CERVEAU - SCANNER + RECHERCHE + ANALYZER LIES
+# mt_sng_cerveau.py - CERVEAU - SCANNER + RECHERCHE + ANALYZER + LLM LIES
 import os, traceback
 
 def _est_doute(res, score):
@@ -78,6 +78,18 @@ def generer_coupons_et_images(memoire=None, seuil_min=30):
                 continue
 
         coupons = sorted(resultats, key=lambda x: x.get("score_final", 0), reverse=True)[:2]
+
+        # --- LLM branche : enrichit seulement les 2 coupons finaux ---
+        if coupons:
+            try:
+                from mt_sng_llm import enrichir_coupons
+                coupons = enrichir_coupons(coupons) or coupons
+                coupons = [c for c in coupons
+                           if float(c.get("score_final", 0) or 0) >= seuil_min]
+                coupons.sort(key=lambda x: x.get("score_final", 0), reverse=True)
+            except Exception as e:
+                print(f"[cerveau] LLM bug, on garde les coupons sans LLM : {e}", flush=True)
+
         print(f"[cerveau] Coupons finaux : {len(coupons)} / 2 max", flush=True)
         for c in coupons:
             print(f"[cerveau] Coupon : {c['domicile']} vs {c['exterieur']} - {c.get('championnat')} - {c.get('heure')} Abidjan - {c['score_final']}% - {c['niveau']} - {c.get('profil')}", flush=True)
