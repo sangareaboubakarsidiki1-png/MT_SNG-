@@ -9,33 +9,44 @@ MODELE = os.getenv("BRAIN_MODEL", "openai/gpt-oss-20b").strip()
 def get_config():
     if not BRAIN_API_KEY:
         return {"ok": False, "msg": "BRAIN_API_KEY manquant sur Render"}
-    return {"ok": True, "msg": "OK" if TAVILY_API_KEY else "TAVILY manquant, LLM sans recherche"}
+    return {"ok": True, "msg": "OK" if TAVILY_API_KEY else "TAVILY manquant, plan B ddgs"}
+
+def _ddgs(query):
+    try:
+        from ddgs import DDGS
+        resultats = DDGS().text(query, max_results=3)
+        textes = [str(r.get("body", "")) for r in (resultats or [])]
+        textes = [t for t in textes if t]
+        if textes:
+            print("[mt_sng_llm] ddgs OK", flush=True)
+            return "\n".join(textes)[:3000]
+    except Exception as e:
+        print(f"[mt_sng_llm] ddgs bug : {e}", flush=True)
+    return ""
 
 def _tavily(query):
-    if not TAVILY_API_KEY:
-        return ""
-    try:
-        data = json.dumps({"api_key": TAVILY_API_KEY, "query": query,
-                           "search_depth": "basic", "time_range": "week",
-                           "max_results": 3}).encode("utf-8")
-        req = urllib.request.Request("https://api.tavily.com/search", data=data,
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            resp = json.loads(r.read().decode("utf-8"))
-        return "\n".join(str(x.get("content", "")) for x in resp.get("results", []))[:3000]
-    except Exception as e:
-        print(f"[mt_sng_llm] Tavily bug : {e}", flush=True)
-        return ""
+    if TAVILY_API_KEY:
+        try:
+            data = json.dumps({"api_key": TAVILY_API_KEY, "query": query, "search_depth": "basic", "time_range": "week", "max_results": 3}).encode("utf-8")
+            req = urllib.request.Request("https://api.tavily.com/search", data=data, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                resp = json.loads(r.read().decode("utf-8"))
+            texte = "\n".join(str(x.get("content", "")) for x in resp.get("results", []))[:3000]
+            if texte.strip():
+                return texte
+            print("[mt_sng_llm] Tavily vide, plan B ddgs", flush=True)
+        except Exception as e:
+            print(f"[mt_sng_llm] Tavily bug : {e}, plan B ddgs", flush=True)
+    return _ddgs(query)
 
 def _appeler_modele(prompt):
     if not BRAIN_API_KEY:
         return ""
     try:
-        data = json.dumps({"model": MODELE,
-                           "messages": [{"role": "user", "content": prompt}],
-                           "temperature": 0.1, "max_tokens": 500}).encode("utf-8")
+        data = json.dumps({"model": MODELE, "messages": [{"role": "user", "content": prompt}], "temperature": 0.1, "max_tokens": 500}).encode("utf-8")
         req = urllib.request.Request(BRAIN_API_URL, data=data, headers={
-            "Authorization": f"Bearer {BRAIN_API_KEY}", "Content-Type": "application/json"})
+            "Authorization": f"Bearer {BRAIN_API_KEY}",
+            "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=30) as r:
             resp = json.loads(r.read().decode("utf-8"))
         choix = resp.get("choices", [])
@@ -48,6 +59,16 @@ def _victoires(forme):
     m = re.search(r"(\d)\s*V", str(forme or "").upper())
     return int(m.group(1)) if m else None
 
+def _forme_valide(forme):
+    m = re.fullmatch(r"\s*(\d)\s*V\s*-\s*(\d)\s*N\s*-\s*(\d)\s*D\s*", str(forme or "").upper())
+    if not m:
+        return "-"
+    v, n, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if v + n + d != 5:
+        print(f"[mt_sng_llm] Forme rejetee : {forme}", flush=True)
+        return "-"
+    return f"{v}V-{n}N-{d}D"
+
 def enrichir_coupon(coupon):
     """Ajoute forme/blesses/entraineur, ajuste l'indice de -5 a +5. Ne casse jamais le coupon."""
     A, B = coupon.get("domicile", ""), coupon.get("exterieur", "")
@@ -57,6 +78,9 @@ def enrichir_coupon(coupon):
     try:
         bloc1 = _tavily(f"{A} vs {B} forme blessures absents composition")
         bloc2 = _tavily(f"{A} {B} 5 derniers matchs buts deuxieme mi-temps entraineur")
+        if not bloc1 and not bloc2:
+            print("[mt_sng_llm] Aucune info recherche, coupon inchange", flush=True)
+            return coupon
         prompt = f"""Tu es MT-SNG, tres serieux, tu n'inventes rien. Si tu ne trouves pas, mets -.
 Match : {A} (Domicile) vs {B} (Exterieur), profil deja choisi : {coupon.get('profil','-')}
 INFOS 1 : {bloc1[:1800]}
@@ -78,7 +102,8 @@ BUTS_2E_MT : buts 2e MT de {A} et {B} ou -"""
                 infos[cle.strip().upper().lstrip("0123456789. ")] = val.strip()[:80]
         for cle in ("FORME_A", "FORME_B", "BLESSES_A", "BLESSES_B", "ENTRAINEUR", "BUTS_2E_MT"):
             coupon[cle.lower()] = infos.get(cle, "-") or "-"
-
+        coupon["forme_a"] = _forme_valide(coupon["forme_a"])
+        coupon["forme_b"] = _forme_valide(coupon["forme_b"])
         ajustement = 0
         va, vb = _victoires(coupon["forme_a"]), _victoires(coupon["forme_b"])
         if va is not None and vb is not None:
@@ -90,15 +115,14 @@ BUTS_2E_MT : buts 2e MT de {A} et {B} ou -"""
         if coupon["blesses_b"] != "-" and coupon["blesses_a"] == "-":
             ajustement += 1
         ajustement = max(-5, min(5, ajustement))
-
         ancien = float(coupon.get("score_final", coupon.get("pourcent", 0)) or 0)
         nouveau = round(max(15.0, min(55.0, ancien + ajustement)), 1)
         coupon["score_final"] = nouveau
         coupon["pourcent"] = nouveau
         coupon["confiance"] = nouveau
         coupon["raison"] = (f"{coupon.get('raison','')} | LLM forme {coupon['forme_a']} vs "
-                            f"{coupon['forme_b']}, blesses {coupon['blesses_a']} / {coupon['blesses_b']}, "
-                            f"ajustement {ajustement:+d}")
+            f"{coupon['forme_b']}, blesses {coupon['blesses_a']} / {coupon['blesses_b']}, "
+            f"ajustement {ajustement:+d}")
         if nouveau >= 40 and coupon.get("donnees_ok"):
             coupon["niveau"] = "SUR"
             coupon["niveau_detail"] = "SUR - Avec donnees + LLM - Mise normale"
