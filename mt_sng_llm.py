@@ -33,6 +33,7 @@ def _tavily(query):
                 resp = json.loads(r.read().decode("utf-8"))
             texte = "\n".join(str(x.get("content", "")) for x in resp.get("results", []))[:3000]
             if texte.strip():
+                print(f"[mt_sng_llm] Tavily OK {len(texte)} caracteres : {query}", flush=True)
                 return texte
             print("[mt_sng_llm] Tavily vide, plan B ddgs", flush=True)
         except Exception as e:
@@ -53,7 +54,7 @@ def _appeler_modele(prompt):
         return choix[0].get("message", {}).get("content", "") if choix else ""
     except Exception as e:
         print(f"[mt_sng_llm] Modele bug : {e}", flush=True)
-        return ""
+    return ""
 
 def _victoires(forme):
     m = re.search(r"(\d)\s*V", str(forme or "").upper())
@@ -76,8 +77,10 @@ def enrichir_coupon(coupon):
         print("[mt_sng_llm] Pas de BRAIN_API_KEY, coupon sans LLM", flush=True)
         return coupon
     try:
-        bloc1 = _tavily(f"{A} vs {B} forme blessures absents composition")
-        bloc2 = _tavily(f"{A} {B} 5 derniers matchs buts deuxieme mi-temps entraineur")
+        bloc1 = _tavily(f"{A} vs {B} team news injuries predicted lineup")
+        bloc2 = _tavily(f"{A} {B} last 5 results form second half goals manager")
+        print(f"[mt_sng_llm] Debug {A} vs {B} : bloc1 {len(bloc1)} car, bloc2 {len(bloc2)} car", flush=True)
+        print(f"[mt_sng_llm] Debug debut bloc1 : {bloc1[:300]}", flush=True)
         if not bloc1 and not bloc2:
             print("[mt_sng_llm] Aucune info recherche, coupon inchange", flush=True)
             return coupon
@@ -93,7 +96,9 @@ BLESSES_B : noms ou -
 ENTRAINEUR : entraineur de {A} et son caractere a la mi-temps ou -
 BUTS_2E_MT : buts 2e MT de {A} et {B} ou -"""
         reponse = _appeler_modele(prompt)
+        print(f"[mt_sng_llm] Debug reponse modele : {str(reponse)[:500]}", flush=True)
         if not reponse:
+            print("[mt_sng_llm] Modele reponse vide, coupon inchange", flush=True)
             return coupon
         infos = {}
         for ligne in str(reponse).split("\n"):
