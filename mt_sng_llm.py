@@ -44,7 +44,7 @@ def _appeler_modele(prompt):
     if not BRAIN_API_KEY:
         return ""
     try:
-        data = json.dumps({"model": MODELE, "messages": [{"role": "user", "content": prompt}], "temperature": 0.1, "max_tokens": 500}).encode("utf-8")
+        data = json.dumps({"model": MODELE, "messages": [{"role": "user", "content": prompt}], "temperature": 0.1, "max_tokens": 1500, "reasoning": {"exclude": True}}).encode("utf-8")
         req = urllib.request.Request(BRAIN_API_URL, data=data, headers={
             "Authorization": f"Bearer {BRAIN_API_KEY}",
             "Content-Type": "application/json"})
@@ -61,7 +61,10 @@ def _victoires(forme):
     return int(m.group(1)) if m else None
 
 def _forme_valide(forme):
-    m = re.fullmatch(r"\s*(\d)\s*V\s*-\s*(\d)\s*N\s*-\s*(\d)\s*D\s*", str(forme or "").upper())
+    f = str(forme or "").upper().strip()
+    f = f.replace("W", "V").replace("G", "V")
+    f = f.replace("L", "D").replace("P", "D")
+    m = re.fullmatch(r"\s*(\d)\s*V\s*-\s*(\d)\s*[NDE]\s*-\s*(\d)\s*D\s*", f)
     if not m:
         return "-"
     v, n, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -85,18 +88,31 @@ def enrichir_coupon(coupon):
             print("[mt_sng_llm] Aucune info recherche, coupon inchange", flush=True)
             return coupon
         prompt = f"""Tu es MT-SNG, tres serieux, tu n'inventes rien. Si tu ne trouves pas, mets -.
-Match : {A} (Domicile) vs {B} (Exterieur), profil deja choisi : {coupon.get('profil','-')}
-INFOS 1 : {bloc1[:1800]}
-INFOS 2 : {bloc2[:1800]}
-Reponds en 6 lignes exactement :
+Les INFOS peuvent etre en anglais, espagnol, portugais, francais ou autre langue : traduis-les mentalement, extrais les noms et les chiffres quelle que soit la langue, reponds toujours dans le format demande. Ne mets - que si l'info est vraiment absente, jamais a cause de la langue.
+Blesses = injured, lesionados, lesoes, absents, suspendus. Forme = W-D-L, G-E-P ou V-N-D, convertis toujours en V-N-D.
+Match trouve par MT-SNG : {A} (Domicile) vs {B} (Exterieur)
+Calculs deja faits par MT-SNG :
+- Profil choisi : {coupon.get('profil','-')}
+- Indice calcule : {coupon.get('score_final', coupon.get('pourcent','-'))}%
+- Probabilites : V1 {coupon.get('v1','-')} - N {coupon.get('n','-')} - V2 {coupon.get('v2','-')}
+- Raison du calcul : {coupon.get('raison','-')}
+- Donnees reelles utilisees : {coupon.get('donnees_ok','-')}
+INFOS RECHERCHE 1 : {bloc1[:1800]}
+INFOS RECHERCHE 2 : {bloc2[:1800]}
+Analyse ce match precis : les infos recherche confirment-elles le profil et l'indice calcules, ou les contredisent-elles ?
+Reponds en 8 lignes exactement, sans raisonnement avant :
 FORME_A : ex 3V-1N-1D ou -
 FORME_B : ex 3V-1N-1D ou -
 BLESSES_A : noms ou -
 BLESSES_B : noms ou -
 ENTRAINEUR : entraineur de {A} et son caractere a la mi-temps ou -
-BUTS_2E_MT : buts 2e MT de {A} et {B} ou -"""
+BUTS_2E_MT : buts 2e MT de {A} et {B} ou -
+ANALYSE : en 1 phrase, les infos confirment ou contredisent le profil {coupon.get('profil','-')}, pourquoi
+VERDICT : CONFIRME ou DOUTE ou CONTREDIT"""
         reponse = _appeler_modele(prompt)
         print(f"[mt_sng_llm] Debug reponse modele : {str(reponse)[:500]}", flush=True)
+        if "FORME_A" in str(reponse):
+            reponse = str(reponse)[str(reponse).index("FORME_A"):]
         if not reponse:
             print("[mt_sng_llm] Modele reponse vide, coupon inchange", flush=True)
             return coupon
@@ -104,8 +120,8 @@ BUTS_2E_MT : buts 2e MT de {A} et {B} ou -"""
         for ligne in str(reponse).split("\n"):
             if ":" in ligne:
                 cle, val = ligne.split(":", 1)
-                infos[cle.strip().upper().lstrip("0123456789. ")] = val.strip()[:80]
-        for cle in ("FORME_A", "FORME_B", "BLESSES_A", "BLESSES_B", "ENTRAINEUR", "BUTS_2E_MT"):
+                infos[cle.strip().upper().lstrip("0123456789. ")] = val.strip()[:120]
+        for cle in ("FORME_A", "FORME_B", "BLESSES_A", "BLESSES_B", "ENTRAINEUR", "BUTS_2E_MT", "ANALYSE", "VERDICT"):
             coupon[cle.lower()] = infos.get(cle, "-") or "-"
         coupon["forme_a"] = _forme_valide(coupon["forme_a"])
         coupon["forme_b"] = _forme_valide(coupon["forme_b"])
@@ -119,6 +135,8 @@ BUTS_2E_MT : buts 2e MT de {A} et {B} ou -"""
             ajustement -= 1
         if coupon["blesses_b"] != "-" and coupon["blesses_a"] == "-":
             ajustement += 1
+        if str(coupon.get("verdict", "")).upper().startswith("CONTREDIT"):
+            ajustement -= 2
         ajustement = max(-5, min(5, ajustement))
         ancien = float(coupon.get("score_final", coupon.get("pourcent", 0)) or 0)
         nouveau = round(max(15.0, min(55.0, ancien + ajustement)), 1)
@@ -127,7 +145,7 @@ BUTS_2E_MT : buts 2e MT de {A} et {B} ou -"""
         coupon["confiance"] = nouveau
         coupon["raison"] = (f"{coupon.get('raison','')} | LLM forme {coupon['forme_a']} vs "
             f"{coupon['forme_b']}, blesses {coupon['blesses_a']} / {coupon['blesses_b']}, "
-            f"ajustement {ajustement:+d}")
+            f"ajustement {ajustement:+d} | {coupon.get('verdict','-')} : {coupon.get('analyse','-')}")
         if nouveau >= 40 and coupon.get("donnees_ok"):
             coupon["niveau"] = "SUR"
             coupon["niveau_detail"] = "SUR - Avec donnees + LLM - Mise normale"
