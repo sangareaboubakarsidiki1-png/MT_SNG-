@@ -51,24 +51,27 @@ def _appeler_modele(prompt):
         with urllib.request.urlopen(req, timeout=30) as r:
             resp = json.loads(r.read().decode("utf-8"))
         choix = resp.get("choices", [])
-        return choix[0].get("message", {}).get("content", "") if choix else ""
+        if not choix:
+            return ""
+        msg = choix[0].get("message", {})
+        return msg.get("content") or msg.get("reasoning") or ""
     except Exception as e:
         print(f"[mt_sng_llm] Modele bug : {e}", flush=True)
     return ""
 
 def _victoires(forme):
-    m = re.search(r"(\d)\s*V", str(forme or "").upper())
+    m = re.search(r"(\d+)\s*V", str(forme or "").upper())
     return int(m.group(1)) if m else None
 
 def _forme_valide(forme):
     f = str(forme or "").upper().strip()
     f = f.replace("W", "V").replace("G", "V")
     f = f.replace("L", "D").replace("P", "D")
-    m = re.fullmatch(r"\s*(\d)\s*V\s*-\s*(\d)\s*[NDE]\s*-\s*(\d)\s*D\s*", f)
+    m = re.fullmatch(r"\s*(\d+)\s*V\s*-\s*(\d+)\s*[NDE]\s*-\s*(\d+)\s*D\s*", f)
     if not m:
         return "-"
     v, n, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    if v + n + d != 5:
+    if v + n + d not in (5, 10):
         print(f"[mt_sng_llm] Forme rejetee : {forme}", flush=True)
         return "-"
     return f"{v}V-{n}N-{d}D"
@@ -101,8 +104,8 @@ INFOS RECHERCHE 1 : {bloc1[:1800]}
 INFOS RECHERCHE 2 : {bloc2[:1800]}
 Analyse ce match precis : les infos recherche confirment-elles le profil et l'indice calcules, ou les contredisent-elles ?
 Reponds en 8 lignes exactement, sans raisonnement avant :
-FORME_A : ex 3V-1N-1D ou -
-FORME_B : ex 3V-1N-1D ou -
+FORME_A : forme sur les 5 derniers matchs seulement, total 5, ex 3V-1N-1D ou -
+FORME_B : forme sur les 5 derniers matchs seulement, total 5, ex 3V-1N-1D ou -
 BLESSES_A : noms ou -
 BLESSES_B : noms ou -
 ENTRAINEUR : entraineur de {A} et son caractere a la mi-temps ou -
@@ -161,4 +164,4 @@ VERDICT : CONFIRME ou DOUTE ou CONTREDIT"""
     return coupon
 
 def enrichir_coupons(coupons):
-    return [enrichir_coupon(c) for c in (coupons or [])[:2]]
+    return [enrichir_coupon(c) for c in (coupons or [])[:2]]￼Enter
